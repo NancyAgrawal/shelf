@@ -135,6 +135,47 @@
     } catch { return false; }
   }
 
+  // ---------- fuzzy search over your own shelf ----------
+  // Forgiving match: ignores case, accents and punctuation, accepts word prefixes,
+  // letters in order ("sevrnce"), and small typos ("severence", "frerien").
+  const norm = t => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+  function edits(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i), pp = null;
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i]; let best = i;
+      for (let j = 1; j <= b.length; j++) {
+        let v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (pp && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, pp[j - 2] + 1);
+        cur.push(v); best = Math.min(best, v);
+      }
+      if (best > max) return max + 1; pp = prev; prev = cur;
+    }
+    return prev[b.length];
+  }
+  function tokenScore(q, words, hay) {
+    if (words.some(w => w === q)) return 10;
+    if (words.some(w => w.startsWith(q))) return 8;
+    if (hay.includes(q)) return 6;
+    const max = q.length <= 3 ? 0 : q.length <= 5 ? 1 : 2;
+    if (max && words.some(w => edits(q, w, max) <= max || (w.length > q.length && edits(q, w.slice(0, q.length), max) <= max))) return 4;
+    let k = 0; for (const c of hay) if (c === q[k]) k++;
+    if (q.length >= 4 && k === q.length) return 2;
+    return 0;
+  }
+  function fuzzy(query, it) {
+    const q = norm(query); if (!q) return 1;
+    const fields = [[it.title, 3], [(it.collections || []).join(" "), 2], [it.by, 2], [(it.meta?.genres || []).join(" "), 1], [it.note, 1], [TYPES[it.type], 1]];
+    let total = 0;
+    for (const tok of q.split(" ")) {
+      let best = 0;
+      for (const [f, w] of fields) { const h = norm(f); if (!h) continue; best = Math.max(best, tokenScore(tok, h.split(" "), h) * w); }
+      if (!best) return 0; total += best;
+    }
+    return total + (norm(it.title).startsWith(q) ? 15 : 0);
+  }
+  const searchShelf = (q, list = items) => list.map(i => [fuzzy(q, i), i]).filter(([sc]) => sc > 0).sort((a, b) => b[0] - a[0]).map(x => x[1]);
+
   // ---------- images ----------
   function imgSrc(url, size) {
     let src = safeUrl(url); if (!src) return ["", ""];
@@ -170,7 +211,8 @@
     const l = lastLog(it);
     const sub = opts.sub ?? (opts.prog && it.progress ? esc(it.progress) : it.status === "done" && l ? `${fmtDay(l.date)}${l.rating ? ` · <span class="stars">${"★".repeat(l.rating)}</span>` : ""}` : esc([it.year, it.by].filter(Boolean).join(" · ")));
     const q = opts.quick ? (() => { const on = inTarget(it); return `<button class="quick ${on ? "on" : ""}" data-quick="${esc(it.id)}" aria-label="${on ? "Remove from" : "Add to"} ${esc(targetName())}">${on ? IC.check : IC.plus}</button>`; })() : "";
-    return `<div class="tile" role="button" tabindex="0" data-open="${esc(it.id)}"><div class="artw">${art(it, { tag: opts.tag, when: opts.when, cls: opts.wide ? "wide" : "" })}${q}</div><div class="t">${esc(it.title)}</div><div class="s">${sub}</div></div>`;
+    const badge = it.fav ? `<span class="flag fav" aria-label="Favourite">${IC.heart}</span>` : it.excited && it.status !== "done" ? `<span class="flag exc" aria-label="Excited">${IC.spark}</span>` : "";
+    return `<div class="tile" role="button" tabindex="0" data-open="${esc(it.id)}"><div class="artw">${art(it, { tag: opts.tag, when: opts.when, cls: opts.wide ? "wide" : "" })}${badge}${q}</div><div class="t">${esc(it.title)}</div><div class="s">${sub}</div></div>`;
   }
 
   // ---------- tabs ----------
@@ -210,6 +252,7 @@
         : `<div class="topbar static"><h1>Shelf</h1>${gear}</div>`}
       ${rail("In progress", doing, { tag: true, prog: true, more: "doing" })}
       ${rail("Scheduled", sched.slice(hero && sched[0] === hero ? 1 : 0), { sched: true, tag: true })}
+      ${rail("Excited for", want.filter(i => i.excited).sort((a, b) => b.added - a.added), { tag: true, more: "excited" })}
       ${listsRail()}
       ${rail("Films", byType("movie"), { more: "movie" })}
       ${rail("Series", byType("series"), { more: "series" })}
@@ -301,7 +344,12 @@
     if (q !== lastQ) return;
     found = rows.map(r => { const have = find(r); return have || { ...r, id: "tmp-" + uid() }; });
     if (found.length) remember(q);
-    box.innerHTML = (note ? `<p class="wrap mute small">${esc(note)}</p>` : "") + (found.length ? `<div class="grid">${found.map(r => tile(r, { tag: true, quick: true, sub: esc([r.year, r.by].filter(Boolean).join(" · ")) + (find(r) ? ` · <span style="color:var(--acc2)">On shelf</span>` : "") })).join("")}</div>` : emptyState("Nothing found", "Try another spelling, or another pill."));
+    const mine = isUrl(q) ? [] : searchShelf(q).slice(0, 12);
+    const mineIds = new Set(mine.map(i => i.id)); found = found.filter(f => !mineIds.has(f.id)); found.push(...mine.filter(m => !found.includes(m)));
+    const mineHtml = mine.length ? `<div class="shelf" style="margin-top:4px"><div class="shelf-h"><h3>On your shelf</h3><span class="mute small">${mine.length}</span></div><div class="rail">${mine.map(i => tile(i, { tag: true, quick: true })).join("")}</div></div>` : "";
+    const remote = found.filter(f => !mineIds.has(f.id));
+    const everyH = mine.length && remote.length ? `<div class="shelf-h" style="margin-top:18px"><h3>Everywhere</h3></div>` : "";
+    box.innerHTML = (note ? `<p class="wrap mute small">${esc(note)}</p>` : "") + mineHtml + everyH + (remote.length ? `<div class="grid">${remote.map(r => tile(r, { tag: true, quick: true, sub: esc([r.year, r.by].filter(Boolean).join(" · ")) + (find(r) ? ` · <span style="color:var(--acc2)">On shelf</span>` : "") })).join("")}</div>` : mine.length ? "" : emptyState("Nothing found", "Try another spelling, or another pill."));
   }
   const RKEY = "shelf.recent";
   const recent = () => { try { return JSON.parse(localStorage.getItem(RKEY)) || []; } catch { return []; } };
@@ -315,27 +363,36 @@
   $("spills").addEventListener("click", e => { const b = e.target.closest("[data-sk]"); if (!b) return; skind = b.dataset.sk; drawSPills(); runSearch($("q").value); });
 
   // ---------- library ----------
-  let lstatus = "want", ltype = "all";
+  let lstatus = "want", ltype = "all", lflag = "", lq = "";
   const LT = [["all", "All"], ["movie", "Films"], ["series", "Series"], ["book", "Books"], ["youtube", "YouTube"], ["article", "Articles"]];
   function renderLibrary() {
     let v = items.filter(i => lstatus === "all" ? i.status !== "none" || (i.collections || []).length : i.status === lstatus);
     if (ltype !== "all") v = v.filter(i => i.type === ltype);
+    if (lflag) v = v.filter(i => i[lflag]);
     v.sort((a, b) => lstatus === "done" ? (lastLog(b)?.date || 0) - (lastLog(a)?.date || 0) : (b.started || b.added) - (a.started || a.added));
+    if (lq.trim()) v = searchShelf(lq, v);
     const kind = (LT.find(x => x[0] === ltype) || LT[0])[1].toLowerCase();
     const emptyMsg = { want: ["Nothing saved yet", "Titles you mark Want to show up here."], doing: ["Nothing in progress", "Start something and it shows up here, with where you're up to."], done: ["Nothing finished yet", "Log something as finished and it lands here."], all: ["Your library is empty", "Find a film, series or book to get started."] }[lstatus];
     $("p-library").innerHTML = `
       <div class="ph-head"><h1>Library</h1>
+        <div class="lsearch">${IC.search}<input id="lq" type="search" value="${esc(lq)}" placeholder="Search your library" autocomplete="off" autocapitalize="off"></div>
         <div class="seg">${[["want", "Want to"], ["doing", "In progress"], ["done", "Finished"], ["all", "All"]].map(([k, l]) => `<button aria-pressed="${lstatus === k}" data-ls="${k}">${l}</button>`).join("")}</div>
-        <div class="pills">${LT.map(([k, l]) => `<button class="pill" aria-pressed="${ltype === k}" data-lt="${k}">${l}</button>`).join("")}</div>
+        <div class="pills">${[["excited", IC.spark + " Excited"], ["fav", IC.heart + " Favourites"]].map(([k, l]) => `<button class="pill flagp" aria-pressed="${lflag === k}" data-lf="${k}">${l}</button>`).join("")}${LT.map(([k, l]) => `<button class="pill" aria-pressed="${ltype === k}" data-lt="${k}">${l}</button>`).join("")}</div>
       </div>
-      ${listsRail()}
-      <div class="shelf"><div class="shelf-h"><h3>${esc({ want: "Want to", doing: "In progress", done: "Finished", all: "Everything" }[lstatus])}</h3><span class="mute small">${v.length}</span></div>
-      ${v.length ? `<div class="grid">${v.map(i => tile(i, { tag: ltype === "all", prog: lstatus === "doing" })).join("")}</div>` : emptyState(emptyMsg[0], ltype === "all" ? emptyMsg[1] : `No ${kind} here yet.`)}</div>`;
+      ${lq.trim() ? "" : listsRail()}
+      <div class="shelf"><div class="shelf-h"><h3>${lq.trim() ? "Matches" : esc({ want: "Want to", doing: "In progress", done: "Finished", all: "Everything" }[lstatus])}</h3><span class="mute small">${v.length}</span></div>
+      ${v.length ? `<div class="grid">${v.map(i => tile(i, { tag: ltype === "all", prog: lstatus === "doing" })).join("")}</div>` : (lq.trim() ? emptyState("No matches", lstatus === "all" ? "Nothing on your shelf matches that." : "Try the All tab, or search in Find.") : lflag ? emptyState(lflag === "fav" ? "No favourites here" : "Nothing marked excited", lflag === "fav" ? "Tap Favourite on a title you loved." : "Tap Excited on a title you can't wait for.") : emptyState(emptyMsg[0], ltype === "all" ? emptyMsg[1] : `No ${kind} here yet.`))}</div>`;
   }
   $("p-library").addEventListener("click", e => {
-    const b = e.target.closest("[data-ls],[data-lt]"); if (!b) return;
-    if (b.dataset.ls) lstatus = b.dataset.ls; else ltype = b.dataset.lt;
+    const b = e.target.closest("[data-ls],[data-lt],[data-lf]"); if (!b) return;
+    if (b.dataset.ls) lstatus = b.dataset.ls; else if (b.dataset.lf) lflag = lflag === b.dataset.lf ? "" : b.dataset.lf; else ltype = b.dataset.lt;
     renderLibrary();
+  });
+  // Library search: filter as you type without losing the cursor.
+  let lqt;
+  $("p-library").addEventListener("input", e => {
+    if (e.target.id !== "lq") return; lq = e.target.value; clearTimeout(lqt);
+    lqt = setTimeout(() => { const pos = e.target.selectionStart; renderLibrary(); const el = $("lq"); el.focus({ preventScroll: true }); try { el.setSelectionRange(pos, pos); } catch {} }, 120);
   });
   function emptyState(title, text, btn = "") { return `<div class="empty"><h2>${esc(title)}</h2><p>${esc(text)}</p>${btn}</div>`; }
 
@@ -374,6 +431,7 @@
         </div>
         ${topG.length ? `<div class="wrap d-sec"><h3>Favourite genres</h3><div class="chips">${topG.map(([g, n]) => `<span class="chip">${esc(g)} · ${n}</span>`).join("")}</div></div>` : ""}
       </div>
+      ${items.some(i => i.fav) ? `<div class="shelf"><div class="shelf-h"><h3>Favourites</h3><span class="mute small">${items.filter(i => i.fav).length}</span></div><div class="rail">${items.filter(i => i.fav).map(i => tile(i)).join("")}</div></div>` : ""}
       ${topItems.length ? `<div class="shelf"><div class="shelf-h"><h3>Loved this year</h3></div><div class="rail">${topItems.map(i => tile(i)).join("")}</div></div>` : ""}
       <div style="height:20px"></div>`;
   }
@@ -403,7 +461,10 @@
   const closeBtn = `<div class="grab"></div><button class="iconbtn close" data-act="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>`;
   const IC = {
     plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>', check: '<svg viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></svg>',
-    cal: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>', ext: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg>'
+    cal: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
+    heart: '<svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>',
+    spark: '<svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/></svg>',
+    search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>', ext: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg>'
   };
 
   function detail(it) {
@@ -420,6 +481,10 @@
       <div class="d-body">
         <div class="status" role="group" aria-label="Status">
           ${[["want", "Want to " + VERB[it.type].toLowerCase()], ["doing", DOING[it.type]], ["done", SEEN[it.type]]].map(([k, l]) => `<button data-status="${k}" aria-pressed="${onShelf && it.status === k}">${esc(l)}</button>`).join("")}
+        </div>
+        <div class="flags">
+          ${it.status !== "done" ? `<button data-flag="excited" aria-pressed="${!!(onShelf && it.excited)}">${IC.spark} Excited to ${VERB[it.type].toLowerCase()}</button>` : ""}
+          <button data-flag="fav" aria-pressed="${!!(onShelf && it.fav)}">${IC.heart} Favourite</button>
         </div>
         ${onShelf && it.status === "doing" ? `<div class="row" style="margin-top:10px"><input id="prog" value="${esc(it.progress || "")}" placeholder="Where you're up to, ${esc(PROG[it.type])}" style="flex:1" enterkeyhint="done"></div>` : ""}
         <div class="row" style="margin-top:10px"><button class="btn pri" data-act="seen">${IC.check} ${SEEN[it.type]} today</button><button class="btn" data-act="log">Log another date</button></div>
@@ -481,6 +546,7 @@
       <h2 style="margin-bottom:4px">${esc(SEEN[it.type])}</h2><p class="mute" style="margin:0 0 6px">${esc(it.title)}</p>
       <label class="lbl" for="ldate">Date</label><input id="ldate" type="date" value="${ymd(new Date(draft.date))}" max="${ymd(new Date())}">
       <label class="lbl">Rating</label><div class="rate" id="rate">${[1, 2, 3, 4, 5].map(n => `<button data-rate="${n}" class="${draft.rating >= n ? "on" : ""}" aria-label="${n} star${n > 1 ? "s" : ""}">★</button>`).join("")}</div>
+      <div class="flags" style="margin-top:14px"><button data-act="logfav" aria-pressed="${!!it.fav}">${IC.heart} Favourite</button></div>
       <label class="lbl" for="lrev">One-line review</label><input id="lrev" value="${esc(draft.review || "")}" placeholder="What stayed with you?">
       <label class="lbl">Mood</label><div class="moods" id="moods">${MOODS.map(md => `<button class="pill" aria-pressed="${draft.mood === md}" data-mood="${md}">${md}</button>`).join("")}</div>
       <label class="lbl" for="lwith">Who with</label><input id="lwith" value="${esc(draft.with || "")}" placeholder="Alone, or a friend's name">
@@ -532,6 +598,11 @@
     }
     if (a === "settings-save") return;
     if (!it) return;
+    if (b.dataset.flag) {
+      const f = b.dataset.flag, s = ensure(it); current = s; s[f] = !s[f];
+      if (f === "excited" && s.excited && s.status === "none") s.status = "want";
+      save(); toast(s[f] ? (f === "fav" ? "Added to Favourites" : "Marked as excited") : (f === "fav" ? "Removed from Favourites" : "No longer marked excited")); refresh(); return;
+    }
     if (b.dataset.status) {
       const k = b.dataset.status; const s = ensure(it); current = s;
       if (k === "done") { if (s.status === "done") { s.status = "want"; save(); refresh(); } else seenToday(s); return; }
@@ -570,6 +641,7 @@
       items = items.filter(x => x.id !== it.id); save(); toast("Removed"); closeSheet();
     }
     // log form
+    else if (a === "logfav") { const s = ensure(it); s.fav = !s.fav; current = s; save(); b.setAttribute("aria-pressed", s.fav); }
     else if (b.dataset.rate) { draft.rating = draft.rating === +b.dataset.rate ? 0 : +b.dataset.rate; $("rate").querySelectorAll("button").forEach(x => x.classList.toggle("on", +x.dataset.rate <= draft.rating)); }
     else if (b.dataset.mood) { draft.mood = draft.mood === b.dataset.mood ? "" : b.dataset.mood; $("moods").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x.dataset.mood === draft.mood)); }
     else if (a === "nophoto") { draft._photoRemoved = true; draft._photoBlob = null; $("lprev").hidden = true; b.remove(); }
@@ -665,7 +737,7 @@
       if (it) showDetail(it); return;
     }
     const s = e.target.closest("[data-seen]"); if (s) { const it = items.find(i => i.id === s.dataset.seen); if (it) { current = it; seenToday(it); } return; }
-    const m = e.target.closest("[data-more]"); if (m) { if (m.dataset.more === "doing") { lstatus = "doing"; ltype = "all"; } else { lstatus = "want"; ltype = m.dataset.more; } go("library"); return; }
+    const m = e.target.closest("[data-more]"); if (m) { if (m.dataset.more === "doing") { lstatus = "doing"; ltype = "all"; lflag = ""; } else if (m.dataset.more === "excited") { lstatus = "want"; ltype = "all"; lflag = "excited"; } else { lstatus = "want"; ltype = m.dataset.more; } go("library"); return; }
     const lc = e.target.closest("[data-list]"); if (lc && !sheet.contains(lc)) { showList(lc.dataset.list); return; }
     const a = e.target.closest("[data-act]"); if (!a || sheet.contains(a)) return;
     if (a.dataset.act === "newlist") { openList = ""; listForm(""); return; }

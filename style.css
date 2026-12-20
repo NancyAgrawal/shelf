@@ -230,3 +230,18 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:0}
 .seg{margin:0 0 10px}
 .frow{gap:6px}
 .hint,.empty{padding:48px 28px 24px}
+
+/* flags: excited + favourite */
+.flags{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.flags button{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);font-size:14px;font-weight:600;color:#cfc9bf;transition:background .2s,border-color .2s,color .2s}
+.flags svg,.flag svg,.flagp svg,.lsearch svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.flags button[aria-pressed=true]{color:#fff;border-color:transparent;background:#ff5a36}
+.flags button[data-flag=excited][aria-pressed=true]{background:#7c5cff}
+.flags button[aria-pressed=true] svg{fill:currentColor}
+.flag{position:absolute;right:6px;top:6px;z-index:3;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:#000a;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.flag.fav{color:#ff5a36}.flag.exc{color:#b5a3ff}
+.flag svg{width:14px;height:14px;fill:currentColor;stroke-width:1.5}
+.flagp{display:inline-flex;align-items:center;gap:6px}
+.flagp[aria-pressed=true]{background:var(--acc)!important;color:#fff!important}
+.lsearch{display:flex;align-items:center;gap:8px;background:var(--bg3);border-radius:12px;padding:0 12px;margin-bottom:10px;color:var(--mute)}
+.lsearch input{background:none;padding:11px 0;border:0}
