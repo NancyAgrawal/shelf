@@ -447,6 +447,7 @@
       if (on) { s.collections = s.collections.filter(c => c !== target); } else { addToList(s, target); if (s.status === "none") s.status = "want"; }
     } else s.status = on ? "none" : "want";
     save(); toast(on ? `Removed from ${targetName()}` : `Added to ${targetName()}`);
+    clearTimeout(clrT); if (!on) clrT = setTimeout(clearSearch, 700);
     const i = found.findIndex(f => f.id === it.id || (it.src && f.src === it.src)); if (i >= 0) found[i] = s;
     const btn = document.querySelector(`[data-quick="${CSS.escape(it.id)}"]`);
     if (btn) { const tileEl = btn.closest(".tile"); tileEl.dataset.open = s.id; btn.dataset.quick = s.id; const now = inTarget(s); btn.classList.toggle("on", now); btn.innerHTML = now ? IC.check : IC.plus; btn.classList.remove("pop"); void btn.offsetWidth; btn.classList.add("pop"); }
@@ -506,6 +507,9 @@
   $("sres").innerHTML = searchHint();
   const syncQx = () => { $("qx").hidden = !$("q").value; };
   $("qx").addEventListener("pointerdown", e => e.preventDefault()); // keep the keyboard open
+  // After adding something found in search, start fresh: clear the box and results.
+  let addedInSearch = false, clrT;
+  function clearSearch() { clearTimeout(stimer); $("q").value = ""; syncQx(); lastQ = ""; shownKey = ""; found = []; $("sres").classList.remove("loading"); $("sres").innerHTML = searchHint(); addedInSearch = false; }
   $("qx").addEventListener("click", () => { clearTimeout(stimer); $("q").value = ""; syncQx(); lastQ = ""; shownKey = ""; found = []; $("sres").classList.remove("loading"); $("sres").innerHTML = searchHint(); $("q").focus(); });
   $("q").addEventListener("input", syncQx);
   $("q").addEventListener("input", e => { clearTimeout(stimer); const v = e.target.value; stimer = setTimeout(() => runSearch(v), isUrl(v) ? 50 : 380); });
@@ -650,6 +654,7 @@
   }
   function closeSheet() {
     sheet.classList.remove("on"); scrim.classList.remove("on"); document.body.style.overflow = "";
+    if (tab === "search" && addedInSearch) clearSearch();
     current = null; sheetMode = ""; returnTo = ""; addFrom = false; openList = ""; openTopic = ""; render(); drawTarget();
     if (tab === "search" && found.length && $("q").value.trim()) $("sres").querySelectorAll("[data-quick]").forEach(b => { const it = items.find(i => i.id === b.dataset.quick) || found.find(i => i.id === b.dataset.quick); if (it) { const on = inTarget(it); b.classList.toggle("on", on); b.innerHTML = on ? IC.check : IC.plus; } });
   }
@@ -753,6 +758,7 @@
     let s = find(it);
     if (s && !String(s.id).startsWith("tmp-")) return s;
     s = { ...it, id: uid(), added: Date.now(), status: "none", collections: [], logs: [] };
+    if (tab === "search") addedInSearch = true;
     items.push(s); return s;
   }
   function commitNote() { if (!current) return; const n = $("note"); if (n && n.value !== (current.note || "")) { const s = ensure(current); s.note = n.value; current = s; save(); } }
