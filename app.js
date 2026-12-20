@@ -169,16 +169,17 @@
   function tile(it, opts = {}) {
     const l = lastLog(it);
     const sub = opts.sub ?? (opts.prog && it.progress ? esc(it.progress) : it.status === "done" && l ? `${fmtDay(l.date)}${l.rating ? ` · <span class="stars">${"★".repeat(l.rating)}</span>` : ""}` : esc([it.year, it.by].filter(Boolean).join(" · ")));
-    return `<button class="tile" data-open="${esc(it.id)}">${art(it, { tag: opts.tag, when: opts.when, cls: opts.wide ? "wide" : "" })}<div class="t">${esc(it.title)}</div><div class="s">${sub}</div></button>`;
+    const q = opts.quick ? (() => { const on = inTarget(it); return `<button class="quick ${on ? "on" : ""}" data-quick="${esc(it.id)}" aria-label="${on ? "Remove from" : "Add to"} ${esc(targetName())}">${on ? IC.check : IC.plus}</button>`; })() : "";
+    return `<div class="tile" role="button" tabindex="0" data-open="${esc(it.id)}"><div class="artw">${art(it, { tag: opts.tag, when: opts.when, cls: opts.wide ? "wide" : "" })}${q}</div><div class="t">${esc(it.title)}</div><div class="s">${sub}</div></div>`;
   }
 
   // ---------- tabs ----------
   let tab = "home";
   function go(t) {
-    tab = t; if (t !== "search") addingTo = "";
+    tab = t;
     for (const b of $("tabs").children) b.dataset.tab === t ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
     for (const p of document.querySelectorAll(".page")) p.hidden = p.id !== "p-" + t;
-    render(); drawAddbar(); window.scrollTo(0, 0);
+    render(); drawTarget(); window.scrollTo(0, 0);
     if (t === "search") setTimeout(() => !$("q").value && $("q").focus(), 250);
   }
   $("tabs").addEventListener("click", e => { const b = e.target.closest("[data-tab]"); if (b) b.dataset.tab === tab ? window.scrollTo({ top: 0, behavior: "smooth" }) : go(b.dataset.tab); });
@@ -253,14 +254,34 @@
       </div>`, "listform");
     setTimeout(() => !l && $("lname")?.focus(), 350);
   }
-  let openList = "", addingTo = "";
+  let openList = "", target = "";
+  const targetName = () => target || "Want to";
+  const inTarget = it => { const s = find(it); if (!s || String(s.id).startsWith("tmp-")) return false; return target ? (s.collections || []).includes(target) : s.status === "want" || s.status === "doing"; };
+  function quickAdd(it) {
+    const on = inTarget(it); const s = ensure(it);
+    if (target) {
+      if (on) { s.collections = s.collections.filter(c => c !== target); } else { addToList(s, target); if (s.status === "none") s.status = "want"; }
+    } else s.status = on ? "none" : "want";
+    save(); toast(on ? `Removed from ${targetName()}` : `Added to ${targetName()}`);
+    const i = found.findIndex(f => f.id === it.id || (it.src && f.src === it.src)); if (i >= 0) found[i] = s;
+    const btn = document.querySelector(`[data-quick="${CSS.escape(it.id)}"]`);
+    if (btn) { const tileEl = btn.closest(".tile"); tileEl.dataset.open = s.id; btn.dataset.quick = s.id; const now = inTarget(s); btn.classList.toggle("on", now); btn.innerHTML = now ? IC.check : IC.plus; btn.classList.remove("pop"); void btn.offsetWidth; btn.classList.add("pop"); }
+  }
+  function showTargetPicker() {
+    current = null;
+    openSheet(`${closeBtn}<div class="d-body" style="padding-top:56px">
+      <h2>Add titles to…</h2><p class="mute small" style="margin:6px 0 14px">The + on each search result adds to this.</p>
+      <div class="lchk">${[["", "Want to (your shelf)"], ...lists.map(l => [l.name, l.name])].map(([k, l]) => `<button data-target="${esc(k)}" aria-pressed="${target === k}"><span class="box">${target === k ? IC.check : ""}</span>${esc(l)}</button>`).join("")}</div>
+      <div class="tagin" style="margin-top:10px"><input id="newtarget" placeholder="New list…" enterkeyhint="done"><button class="btn" data-act="newtarget" style="min-height:36px">Create</button></div>
+    </div>`, "target");
+  }
 
   // ---------- search ----------
   let skind = "all", lastQ = "", found = [], stimer;
   const SK = [["all", "All"], ["movie", "Films"], ["series", "Series"], ["book", "Books"]];
   function drawSPills() { $("spills").innerHTML = SK.map(([k, l]) => `<button class="pill" aria-pressed="${skind === k}" data-sk="${k}">${l}</button>`).join(""); }
   drawSPills();
-  function drawAddbar() { const el = $("addbar"); if (!el) return; el.innerHTML = addingTo ? `<div class="addbar"><span>Adding to <b>${esc(addingTo)}</b></span><button data-act="addbar-done">Done</button></div>` : ""; }
+  function drawTarget() { const el = $("target"); if (!el) return; el.innerHTML = `<button class="target ${target ? "set" : ""}" data-act="target"><span class="mute">+ adds to</span> <b>${esc(targetName())}</b> <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>`; }
   function skeleton(n = 9) { return `<div class="grid">${Array.from({ length: n }, () => `<div><div class="art skel"></div><div class="skel" style="height:12px;border-radius:6px;margin-top:8px;width:80%"></div></div>`).join("")}</div>`; }
   async function runSearch(q) {
     q = q.trim(); lastQ = q;
@@ -279,9 +300,15 @@
     }
     if (q !== lastQ) return;
     found = rows.map(r => { const have = find(r); return have || { ...r, id: "tmp-" + uid() }; });
-    box.innerHTML = (note ? `<p class="wrap mute small">${esc(note)}</p>` : "") + (found.length ? `<div class="grid">${found.map(r => tile(r, { tag: true, sub: esc([r.year, r.by].filter(Boolean).join(" · ")) + (find(r) ? ` · <span style="color:var(--acc2)">On shelf</span>` : "") })).join("")}</div>` : emptyState("Nothing found", "Try another spelling, or another pill."));
+    if (found.length) remember(q);
+    box.innerHTML = (note ? `<p class="wrap mute small">${esc(note)}</p>` : "") + (found.length ? `<div class="grid">${found.map(r => tile(r, { tag: true, quick: true, sub: esc([r.year, r.by].filter(Boolean).join(" · ")) + (find(r) ? ` · <span style="color:var(--acc2)">On shelf</span>` : "") })).join("")}</div>` : emptyState("Nothing found", "Try another spelling, or another pill."));
   }
-  const searchHint = () => emptyState(addingTo ? `Add to ${addingTo}` : "Find anything", addingTo ? "Search, then open a title and add it to the list." : "Search films, series and books, or paste a YouTube or article link.");
+  const RKEY = "shelf.recent";
+  const recent = () => { try { return JSON.parse(localStorage.getItem(RKEY)) || []; } catch { return []; } };
+  function remember(q) { if (!q || isUrl(q)) return; const r = [q, ...recent().filter(x => x.toLowerCase() !== q.toLowerCase())].slice(0, 8); try { localStorage.setItem(RKEY, JSON.stringify(r)); } catch {} }
+  const searchHint = () => { const r = recent();
+    return r.length ? `<div class="wrap" style="padding-top:8px"><div class="shelf-h" style="padding:0;margin-bottom:10px"><h3>Recent</h3><button data-act="clearrecent">Clear</button></div><div class="recent">${r.map(x => `<button data-recent="${esc(x)}">${esc(x)}</button>`).join("")}</div></div>`
+      : `<div class="hint"><h2>Find anything</h2><p>Films, series and books, or paste a YouTube or article link. Tap + to add, or tap a title to see its details.</p></div>`; };
   $("sres").innerHTML = searchHint();
   $("q").addEventListener("input", e => { clearTimeout(stimer); const v = e.target.value; stimer = setTimeout(() => runSearch(v), isUrl(v) ? 50 : 380); });
   $("sform").addEventListener("submit", e => { e.preventDefault(); clearTimeout(stimer); runSearch($("q").value); $("q").blur(); });
@@ -362,7 +389,8 @@
   }
   function closeSheet() {
     sheet.classList.remove("on"); scrim.classList.remove("on"); document.body.style.overflow = "";
-    current = null; sheetMode = ""; returnTo = ""; openList = ""; render(); drawAddbar();
+    current = null; sheetMode = ""; returnTo = ""; openList = ""; render(); drawTarget();
+    if (tab === "search" && found.length && $("q").value.trim()) $("sres").querySelectorAll("[data-quick]").forEach(b => { const it = items.find(i => i.id === b.dataset.quick) || found.find(i => i.id === b.dataset.quick); if (it) { const on = inTarget(it); b.classList.toggle("on", on); b.innerHTML = on ? IC.check : IC.plus; } });
   }
   scrim.onclick = closeSheet;
   addEventListener("keydown", e => { if (e.key === "Escape" && sheet.classList.contains("on")) closeSheet(); });
@@ -385,12 +413,11 @@
     const facts = [TYPES[it.type], it.year, m.runtime && it.type === "movie" ? `${Math.floor(m.runtime / 60)}h ${m.runtime % 60}m` : "", m.seasons ? `${m.seasons} season${m.seasons > 1 ? "s" : ""}` : "", m.pages ? `${m.pages} pages` : ""].filter(Boolean);
     const logs = (it.logs || []).slice().sort((a, b) => b.date - a.date);
     const future = it.scheduled && it.scheduled > Date.now() - 3 * 3600e3;
-    const inAdding = addingTo && (it.collections || []).includes(addingTo);
+
     return `${closeBtn}
       <div class="d-hero"><div class="bd" id="dbd"></div></div>
       <div class="d-top">${art(it, { size: "w342" })}<div><h2>${esc(it.title)}</h2><div class="d-meta">${esc(facts.join(" · "))}</div>${it.by ? `<div class="d-meta">${esc(it.by)}</div>` : ""}${(it.collections || []).length ? `<div class="chips" style="margin-top:8px">${it.collections.map(c => `<button class="chip inlist" data-golist="${esc(c)}">${esc(c)}</button>`).join("")}</div>` : ""}</div></div>
       <div class="d-body">
-        ${addingTo ? `<div class="row" style="margin-bottom:12px"><button class="btn ${inAdding ? "on" : "acc"}" data-${inAdding ? "untag" : "tag"}="${esc(addingTo)}" style="flex:1">${inAdding ? IC.check + " In " : IC.plus + " Add to "}${esc(addingTo)}</button></div>` : ""}
         <div class="status" role="group" aria-label="Status">
           ${[["want", "Want to " + VERB[it.type].toLowerCase()], ["doing", DOING[it.type]], ["done", SEEN[it.type]]].map(([k, l]) => `<button data-status="${k}" aria-pressed="${onShelf && it.status === k}">${esc(l)}</button>`).join("")}
         </div>
@@ -487,7 +514,9 @@
     if (b.dataset.open && !it) { const x = items.find(i => i.id === b.dataset.open); if (x) { returnTo = openList; showDetail(x); } return; }
     if (b.dataset.golist) { showList(b.dataset.golist); return; }
     if (a === "editlist") { listForm(openList); return; }
-    if (a === "findfor") { addingTo = openList; closeSheet(); go("search"); $("sres").innerHTML = searchHint(); return; }
+    if (a === "findfor") { target = openList; closeSheet(); go("search"); if (!$("q").value.trim()) $("sres").innerHTML = searchHint(); return; }
+    if (b.dataset.target !== undefined) { target = b.dataset.target; closeSheet(); return; }
+    if (a === "newtarget") { const v = ($("newtarget").value || "").trim().replace(/^#/, ""); if (!v) return; if (!lists.some(l => l.name === v)) { lists.push({ name: v, desc: "", created: Date.now() }); saveLists(); } target = v; toast(`Created ${v}`); closeSheet(); return; }
     if (a === "savelist") {
       const name = $("lname").value.trim().replace(/^#/, ""), desc = $("ldesc").value.trim(), old = b.dataset.old;
       if (!name) return toast("Give the list a name");
@@ -574,6 +603,7 @@
   }
   sin.addEventListener("keydown", e => {
     if (e.target.id === "tagq" && e.key === "Enter") { e.preventDefault(); addTagFromInput(); }
+    if (e.target.id === "newtarget" && e.key === "Enter") { e.preventDefault(); sin.querySelector('[data-act="newtarget"]')?.click(); }
     if (e.target.id === "prog" && e.key === "Enter") { e.preventDefault(); e.target.blur(); }
   });
 
@@ -625,6 +655,9 @@
 
   // ---------- global clicks ----------
   document.addEventListener("click", e => {
+    const qb = e.target.closest("[data-quick]");
+    if (qb && !sheet.contains(qb)) { const id = qb.dataset.quick; const it = items.find(i => i.id === id) || found.find(i => i.id === id); if (it) quickAdd(it); return; }
+    const rc = e.target.closest("[data-recent]"); if (rc) { $("q").value = rc.dataset.recent; runSearch(rc.dataset.recent); return; }
     const o = e.target.closest("[data-open]");
     if (o && !sheet.contains(o)) {
       const id = o.dataset.open;
@@ -636,16 +669,19 @@
     const lc = e.target.closest("[data-list]"); if (lc && !sheet.contains(lc)) { showList(lc.dataset.list); return; }
     const a = e.target.closest("[data-act]"); if (!a || sheet.contains(a)) return;
     if (a.dataset.act === "newlist") { openList = ""; listForm(""); return; }
-    if (a.dataset.act === "addbar-done") { const n = addingTo; addingTo = ""; drawAddbar(); $("sres").innerHTML = searchHint(); showList(n); return; }
+    if (a.dataset.act === "target") { showTargetPicker(); return; }
+    if (a.dataset.act === "clearrecent") { localStorage.removeItem(RKEY); $("sres").innerHTML = searchHint(); return; }
     if (a.dataset.act === "settings") showSettings();
     if (a.dataset.act === "find") go("search");
   });
 
+  document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.matches?.(".tile[data-open]")) e.target.click(); });
   let tt;
   function toast(t) { const el = $("toast"); el.textContent = t; el.classList.add("on"); clearTimeout(tt); tt = setTimeout(() => el.classList.remove("on"), 2200); }
 
   // Shortcut / share support: open the app with ?add=<link or title>
   const p = new URLSearchParams(location.search).get("add");
+  drawTarget();
   if (p) { history.replaceState(null, "", location.pathname); go("search"); $("q").value = p; runSearch(p); }
   else render();
 
