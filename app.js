@@ -207,7 +207,7 @@
           <div class="meta">${esc([TYPES[hero.type], hero.year, hero.by].filter(Boolean).join(" · "))}</div>
           <div class="row"><button class="btn pri" data-open="${esc(hero.id)}">Details</button><button class="btn ghost" data-seen="${esc(hero.id)}">${SEEN[hero.type]} today</button></div></div></div></div>`
         : `<div class="topbar" style="position:static;padding:0 0 10px"><h1>Shelf</h1>${gear}</div>`}
-      ${rail("Continue", doing.filter(i => i !== hero), { tag: true, prog: true })}
+      ${rail("In progress", doing, { tag: true, prog: true, more: "doing" })}
       ${rail("Scheduled", sched.slice(hero && sched[0] === hero ? 1 : 0), { sched: true, tag: true })}
       ${listsRail()}
       ${rail("Films", byType("movie"), { more: "movie" })}
@@ -388,7 +388,7 @@
     const inAdding = addingTo && (it.collections || []).includes(addingTo);
     return `${closeBtn}
       <div class="d-hero"><div class="bd" id="dbd"></div></div>
-      <div class="d-top">${art(it, { size: "w342" })}<div><h2>${esc(it.title)}</h2><div class="d-meta">${esc(facts.join(" · "))}</div>${it.by ? `<div class="d-meta">${esc(it.by)}</div>` : ""}</div></div>
+      <div class="d-top">${art(it, { size: "w342" })}<div><h2>${esc(it.title)}</h2><div class="d-meta">${esc(facts.join(" · "))}</div>${it.by ? `<div class="d-meta">${esc(it.by)}</div>` : ""}${(it.collections || []).length ? `<div class="chips" style="margin-top:8px">${it.collections.map(c => `<button class="chip inlist" data-golist="${esc(c)}">${esc(c)}</button>`).join("")}</div>` : ""}</div></div>
       <div class="d-body">
         ${addingTo ? `<div class="row" style="margin-bottom:12px"><button class="btn ${inAdding ? "on" : "acc"}" data-${inAdding ? "untag" : "tag"}="${esc(addingTo)}" style="flex:1">${inAdding ? IC.check + " In " : IC.plus + " Add to "}${esc(addingTo)}</button></div>` : ""}
         <div class="status" role="group" aria-label="Status">
@@ -485,6 +485,7 @@
       closeSheet(); return;
     }
     if (b.dataset.open && !it) { const x = items.find(i => i.id === b.dataset.open); if (x) { returnTo = openList; showDetail(x); } return; }
+    if (b.dataset.golist) { showList(b.dataset.golist); return; }
     if (a === "editlist") { listForm(openList); return; }
     if (a === "findfor") { addingTo = openList; closeSheet(); go("search"); $("sres").innerHTML = searchHint(); return; }
     if (a === "savelist") {
@@ -631,7 +632,7 @@
       if (it) showDetail(it); return;
     }
     const s = e.target.closest("[data-seen]"); if (s) { const it = items.find(i => i.id === s.dataset.seen); if (it) { current = it; seenToday(it); } return; }
-    const m = e.target.closest("[data-more]"); if (m) { lstatus = "want"; ltype = m.dataset.more; go("library"); return; }
+    const m = e.target.closest("[data-more]"); if (m) { if (m.dataset.more === "doing") { lstatus = "doing"; ltype = "all"; } else { lstatus = "want"; ltype = m.dataset.more; } go("library"); return; }
     const lc = e.target.closest("[data-list]"); if (lc && !sheet.contains(lc)) { showList(lc.dataset.list); return; }
     const a = e.target.closest("[data-act]"); if (!a || sheet.contains(a)) return;
     if (a.dataset.act === "newlist") { openList = ""; listForm(""); return; }

@@ -198,3 +198,4 @@ a{color:var(--acc2)}
 .tile,.lcard{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start}
 input:focus-visible,textarea:focus-visible,select:focus-visible{outline:0}
 .collage.one{grid-template-columns:1fr}
+.chip.inlist{background:#ff5a3626;color:var(--acc2);font-weight:600}
