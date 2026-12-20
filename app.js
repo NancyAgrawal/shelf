@@ -222,8 +222,12 @@
     for (const b of $("tabs").children) b.dataset.tab === t ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
     for (const p of document.querySelectorAll(".page")) p.hidden = p.id !== "p-" + t;
     render(); drawTarget(); window.scrollTo(0, 0);
-    if (t === "search") setTimeout(() => !$("q").value && $("q").focus(), 250);
   }
+  // iOS can leave fixed bars shifted up after the keyboard closes; nudge the viewport back
+  document.addEventListener("focusout", e => {
+    if (!e.target.matches || !e.target.matches("input,textarea")) return;
+    setTimeout(() => { if (!document.activeElement || !document.activeElement.matches("input,textarea")) window.scrollTo(window.scrollX, window.scrollY); }, 60);
+  });
   $("tabs").addEventListener("click", e => { const b = e.target.closest("[data-tab]"); if (b) b.dataset.tab === tab ? window.scrollTo({ top: 0, behavior: "smooth" }) : go(b.dataset.tab); });
   function render() { ({ home: renderHome, search: () => {}, library: renderLibrary, stats: renderStats })[tab](); }
 
