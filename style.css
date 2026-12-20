@@ -435,3 +435,9 @@ html{touch-action:manipulation}
 .lfrow .lnk{flex:none;padding:0 6px}
 @keyframes fin{from{opacity:0;transform:translateY(-6px)}}
 @media (prefers-reduced-motion:reduce){.lfrow{animation:none}}
+/* iOS 26 Home Screen apps (viewport-fit=cover + black-translucent) shorten the viewport by the
+   status-bar height whenever the page is shorter than the screen (WebKit bugs 301108/301994),
+   leaving the tab bar floating with a band under it. Keeping the page at least screen-tall avoids it. */
+@media (display-mode: standalone){
+  html{min-height:min(100lvh,calc(100% + env(safe-area-inset-top)))}
+}
