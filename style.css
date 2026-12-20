@@ -374,3 +374,19 @@ html{touch-action:manipulation}
 .chip.intopic{background:#b48cff22;color:#d6c2ff;font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #topsugg{margin-top:8px}
 #topsugg:empty{display:none}
+/* ---------- state vs action ----------
+   Actions (do something) = solid buttons: .btn.pri cream, .btn grey, purple .tbtn.
+   States (this is true / selected) = never solid: a tinted fill, a coloured ring, and a tick. */
+.status{background:none;border:1px solid var(--line);padding:3px;gap:3px}
+.status button,.seg button,.seg3 button,.pill{transition:background .2s,color .2s,box-shadow .2s}
+.status button[aria-pressed=true]{background:#ffffff12;color:var(--ink);box-shadow:inset 0 0 0 1.5px #f3efe8b3}
+.status button[data-status=done][aria-pressed=true]{background:#ff5a3624;color:var(--acc2);box-shadow:inset 0 0 0 1.5px var(--acc)}
+.status button[aria-pressed=true]::before{content:"";display:inline-block;width:9px;height:5px;border-left:2px solid currentColor;border-bottom:2px solid currentColor;transform:translateY(-3px) rotate(-45deg);margin-right:8px}
+.seg,.seg3{background:none;box-shadow:inset 0 0 0 1px var(--line)}
+.seg button[aria-pressed=true],.seg3 button[aria-pressed=true],.pill[aria-pressed=true]{background:#ffffff14;color:var(--ink);box-shadow:inset 0 0 0 1.5px #f3efe899}
+.pill{background:none;box-shadow:inset 0 0 0 1px var(--line)}
+.pill.col[aria-pressed=true],.flagp[aria-pressed=true]{background:#ff5a3624!important;color:var(--acc2)!important;box-shadow:inset 0 0 0 1.5px var(--acc)}
+.tpage .seg3 button[aria-pressed=true]{background:#c4b2ff24;color:var(--tp);box-shadow:inset 0 0 0 1.5px var(--tp)}
+.flags button[aria-pressed=true]{background:#ff5a3624;color:var(--acc2);border-color:var(--acc)}
+.flags button[data-flag=excited][aria-pressed=true]{background:#ffd16622;color:#ffd166;border-color:#ffd166}
+.flag.exc{color:#ffd166}
