@@ -1,7 +1,7 @@
 // Shelf: a personal read & watch tracker.
 // Items live in localStorage ("shelf.v1"); diary photos live in IndexedDB.
 (() => {
-  const KEY = "shelf.v1", LKEY = "shelf.lists", TOK = "shelf.tmdb", RELAY = "shelf.relay";
+  const KEY = "shelf.v1", LKEY = "shelf.lists", TKEY = "shelf.topics", TOK = "shelf.tmdb", RELAY = "shelf.relay";
   const TYPES = { movie: "Film", series: "Series", book: "Book", youtube: "YouTube", article: "Article" };
   const VERB = { movie: "Watch", series: "Watch", youtube: "Watch", book: "Read", article: "Read" };
   const SEEN = { movie: "Watched", series: "Watched", youtube: "Watched", book: "Read", article: "Read" };
@@ -50,6 +50,13 @@
     if (!lists.some(l => l.name === name)) { lists.push({ name, desc: "", created: Date.now() }); saveLists(); }
     it.collections = it.collections || []; if (!it.collections.includes(name)) { it.collections.push(name); it.listAdded = { ...(it.listAdded || {}), [name]: Date.now() }; }
   }
+  // Topics: things you want to know more about. Links live on items (it.topics = [topic ids]).
+  let topics = (() => { try { return JSON.parse(localStorage.getItem(TKEY)) || []; } catch { return []; } })();
+  function saveTopics() { try { localStorage.setItem(TKEY, JSON.stringify(topics)); } catch {} }
+  const topicItems = id => items.filter(i => (i.topics || []).includes(id)).sort((a, b) => (a.topicAdded?.[id] || a.added) - (b.topicAdded?.[id] || b.added));
+  function linkTopic(it, id) { it.topics = it.topics || []; if (!it.topics.includes(id)) { it.topics.push(id); it.topicAdded = { ...(it.topicAdded || {}), [id]: Date.now() }; } }
+  function newTopic(q) { q = q.trim(); if (!q) return null; const ex = topics.find(t => t.q.toLowerCase() === q.toLowerCase()); if (ex) return ex; const t = { id: uid(), q, notes: "", status: "open", created: Date.now() }; topics.unshift(t); saveTopics(); return t; }
+  const topicById = id => topics.find(t => t.id === id);
   const find = it => items.find(x => (it.src && x.src === it.src) || (it.link && x.link === it.link) || x.id === it.id);
 
   // photos (IndexedDB)
@@ -258,6 +265,7 @@
       ${rail("Scheduled", sched.slice(hero && sched[0] === hero ? 1 : 0), { sched: true, tag: true })}
       ${rail("Excited for", want.filter(i => i.excited).sort((a, b) => b.added - a.added), { tag: true, more: "excited" })}
       ${listsRail()}
+      ${topicsRail()}
       ${rail("Films", byType("movie"), { more: "movie" })}
       ${rail("Series", byType("series"), { more: "series" })}
       ${rail("Books", byType("book"), { more: "book" })}
@@ -278,7 +286,7 @@
   function listsRail() { return `<div class="shelf"><div class="shelf-h"><h3>Your lists</h3></div><div class="rail lists">${lists.map(listCard).join("")}${newListCard}</div></div>`; }
   function showList(name) {
     const l = lists.find(x => x.name === name); if (!l) return;
-    current = null; openList = name;
+    current = null; openList = name; openTopic = "";
     const its = listItems(name), done = its.filter(i => i.status === "done").length;
     openSheet(`${closeBtn}<div class="d-body" style="padding-top:56px">
       <h2 style="font-size:34px">${esc(l.name)}</h2>
@@ -301,12 +309,57 @@
       </div>`, "listform");
     setTimeout(() => !l && $("lname")?.focus(), 350);
   }
+  // ---------- topics ----------
+  function topicCard(t) {
+    const its = topicItems(t.id), th = its.filter(i => i.img).slice(0, 3);
+    return `<button class="tcard ${t.status === "got" ? "got" : ""}" data-topic="${esc(t.id)}"><div class="tq">${esc(t.q)}</div>
+      <div class="tf">${th.length ? `<div class="tth">${th.map(i => art(i)).join("")}</div>` : ""}<span>${its.length ? `${its.length} ${its.length === 1 ? "title" : "titles"}` : "Nothing linked yet"}${t.status === "got" ? " · Got it" : ""}</span></div></button>`;
+  }
+  const newTopicCard = `<button class="tcard newt" data-act="newtopic"><div class="tq">+ Something you want to know more about</div><div class="tf"><span>How octopuses think, Japanese joinery…</span></div></button>`;
+  function topicsRail() {
+    const v = topics.slice().sort((a, b) => (a.status === "got") - (b.status === "got") || b.created - a.created);
+    return `<div class="shelf"><div class="shelf-h"><h3>Curious about</h3></div><div class="rail topics">${v.map(topicCard).join("")}${newTopicCard}</div></div>`;
+  }
+  let openTopic = "";
+  function showTopic(id) {
+    const t = topicById(id); if (!t) return;
+    current = null; openList = ""; openTopic = id;
+    const its = topicItems(id), done = its.filter(i => i.status === "done").length;
+    openSheet(`${closeBtn}<div class="d-body" style="padding-top:56px">
+      <div class="eyebrow" style="color:var(--acc2)">Curious about</div>
+      <h2 style="font-size:32px;line-height:1.08">${esc(t.q)}</h2>
+      <div class="seg tseg" style="margin-top:14px">${[["open", "Still exploring"], ["got", "Got it"]].map(([k, l]) => `<button data-tstatus="${k}" aria-pressed="${t.status === k}">${l}</button>`).join("")}</div>
+      <label class="lbl" for="tnotes">What you've found out</label>
+      <textarea id="tnotes" rows="4" placeholder="Jot what you're learning, open questions, people to ask…">${esc(t.notes || "")}</textarea>
+      <div class="row" style="margin-top:14px"><button class="btn" data-act="edittopic">Edit</button><button class="btn ghost" data-act="findtopic">${IC.plus} Add titles</button></div>
+      <p class="small mute" style="margin:18px 0 0">${its.length ? `${its.length} linked ${its.length === 1 ? "title" : "titles"} · ${done} done` : ""}</p>
+      </div>
+      ${its.length ? `<div class="grid">${its.map(i => tile(i, { tag: true, sub: i.status === "done" ? `<span style="color:var(--acc2)">${SEEN[i.type]}</span>` : i.status === "doing" ? esc(DOING[i.type]) : esc([i.year, i.by].filter(Boolean).join(" · ")) })).join("")}</div>`
+        : `<div class="empty"><p>Link films, books, videos or articles that help you learn about this. Tap <b>Add titles</b>, or open any title and tick this topic.</p></div>`}`, "topic");
+  }
+  function topicForm(id) {
+    const t = id ? topicById(id) : null;
+    openSheet(`${closeBtn}<div class="d-body" style="padding-top:56px">
+      <h2>${t ? "Edit topic" : "New topic"}</h2>
+      <label class="lbl" for="tq">What do you want to know more about?</label><textarea id="tq" rows="2" maxlength="140" placeholder="How do octopuses think?">${esc(t?.q || "")}</textarea>
+      <div class="row" style="margin-top:22px"><button class="btn acc" data-act="savetopic" data-tid="${esc(t?.id || "")}" style="flex:1">${t ? "Save" : "Add topic"}</button></div>
+      ${t ? `<div class="row" style="margin-top:22px;justify-content:center"><button class="btn ghost" data-act="deltopic" data-tid="${esc(t.id)}" style="color:#ff8b75">Delete topic</button></div><p class="small mute" style="text-align:center">Deleting a topic keeps its titles on your shelf.</p>` : ""}
+      </div>`, "topicform");
+    setTimeout(() => !t && $("tq")?.focus(), 350);
+  }
+  function commitTopicNotes() { const el = $("tnotes"), t = topicById(openTopic); if (el && t && el.value !== (t.notes || "")) { t.notes = el.value; saveTopics(); } }
+  const back = () => openTopic ? TT + openTopic : openList;
+
   let openList = "", target = "";
-  const targetName = () => target || "Want to";
-  const inTarget = it => { const s = find(it); if (!s || String(s.id).startsWith("tmp-")) return false; return target ? (s.collections || []).includes(target) : s.status === "want" || s.status === "doing"; };
+  const TT = "@t:", tTopic = () => target.startsWith(TT) ? topicById(target.slice(3)) : null;
+  const targetName = () => { if (target.startsWith(TT)) return tTopic()?.q || "Want to"; return target || "Want to"; };
+  const inTarget = it => { const s = find(it); if (!s || String(s.id).startsWith("tmp-")) return false; if (target.startsWith(TT)) return (s.topics || []).includes(target.slice(3)); return target ? (s.collections || []).includes(target) : s.status === "want" || s.status === "doing"; };
   function quickAdd(it) {
     const on = inTarget(it); const s = ensure(it);
-    if (target) {
+    if (target.startsWith(TT)) {
+      const id = target.slice(3);
+      if (on) s.topics = s.topics.filter(x => x !== id); else { linkTopic(s, id); if (s.status === "none") s.status = "want"; }
+    } else if (target) {
       if (on) { s.collections = s.collections.filter(c => c !== target); } else { addToList(s, target); if (s.status === "none") s.status = "want"; }
     } else s.status = on ? "none" : "want";
     save(); toast(on ? `Removed from ${targetName()}` : `Added to ${targetName()}`);
@@ -318,7 +371,7 @@
     current = null;
     openSheet(`${closeBtn}<div class="d-body" style="padding-top:56px">
       <h2>Add titles to…</h2><p class="mute small" style="margin:6px 0 14px">The + on each search result adds to this.</p>
-      <div class="lchk">${[["", "Want to (your shelf)"], ...lists.map(l => [l.name, l.name])].map(([k, l]) => `<button data-target="${esc(k)}" aria-pressed="${target === k}"><span class="box">${target === k ? IC.check : ""}</span>${esc(l)}</button>`).join("")}</div>
+      <div class="lchk">${[["", "Want to (your shelf)"], ...lists.map(l => [l.name, l.name]), ...topics.map(t => [TT + t.id, "? " + t.q])].map(([k, l]) => `<button data-target="${esc(k)}" aria-pressed="${target === k}"><span class="box">${target === k ? IC.check : ""}</span>${esc(l)}</button>`).join("")}</div>
       <div class="tagin" style="margin-top:10px"><input id="newtarget" placeholder="New list…" enterkeyhint="done"><button class="btn" data-act="newtarget" style="min-height:36px">Create</button></div>
     </div>`, "target");
   }
@@ -328,7 +381,7 @@
   const SK = [["all", "All"], ["movie", "Films"], ["series", "Series"], ["book", "Books"]];
   function drawSPills() { $("spills").innerHTML = SK.map(([k, l]) => `<button class="pill" aria-pressed="${skind === k}" data-sk="${k}">${l}</button>`).join(""); }
   drawSPills();
-  function drawTarget() { const el = $("target"); if (!el) return; el.innerHTML = `<button class="target ${target ? "set" : ""}" data-act="target"><span class="mute">+ adds to</span> <b>${esc(targetName())}</b> <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>`; }
+  function drawTarget() { const el = $("target"); if (!el) return; el.innerHTML = `<button class="target ${target && targetName() !== "Want to" ? "set" : ""}" data-act="target"><span class="mute">+ adds to</span> <b>${esc(targetName())}</b> <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>`; }
   function skeleton(n = 9) { return `<div class="grid">${Array.from({ length: n }, () => `<div><div class="art skel"></div><div class="skel" style="height:12px;border-radius:6px;margin-top:8px;width:80%"></div></div>`).join("")}</div>`; }
   async function runSearch(q) {
     q = q.trim();
@@ -376,7 +429,7 @@
   let lstatus = "want", ltype = "all", lflag = "", lq = "";
   const LT = [["all", "All"], ["movie", "Films"], ["series", "Series"], ["book", "Books"], ["youtube", "YouTube"], ["article", "Articles"]];
   function renderLibrary() {
-    let v = items.filter(i => lstatus === "all" ? i.status !== "none" || (i.collections || []).length : i.status === lstatus);
+    let v = items.filter(i => lstatus === "all" ? i.status !== "none" || (i.collections || []).length || (i.topics || []).length : i.status === lstatus);
     if (ltype !== "all") v = v.filter(i => i.type === ltype);
     if (lflag) v = v.filter(i => i[lflag]);
     v.sort((a, b) => lstatus === "done" ? (lastLog(b)?.date || 0) - (lastLog(a)?.date || 0) : (b.started || b.added) - (a.started || a.added));
@@ -389,7 +442,7 @@
         <div class="seg">${[["want", "Want to"], ["doing", "In progress"], ["done", "Finished"], ["all", "All"]].map(([k, l]) => `<button aria-pressed="${lstatus === k}" data-ls="${k}">${l}</button>`).join("")}</div>
         <div class="pills">${[["excited", IC.spark + " Excited"], ["fav", IC.heart + " Favourites"]].map(([k, l]) => `<button class="pill flagp" aria-pressed="${lflag === k}" data-lf="${k}">${l}</button>`).join("")}${LT.map(([k, l]) => `<button class="pill" aria-pressed="${ltype === k}" data-lt="${k}">${l}</button>`).join("")}</div>
       </div>
-      ${lq.trim() ? "" : listsRail()}
+      ${lq.trim() ? "" : listsRail() + topicsRail()}
       <div class="shelf"><div class="shelf-h"><h3>${lq.trim() ? "Matches" : esc({ want: "Want to", doing: "In progress", done: "Finished", all: "Everything" }[lstatus])}</h3><span class="mute small">${v.length}</span></div>
       ${v.length ? `<div class="grid">${v.map(i => tile(i, { tag: ltype === "all", prog: lstatus === "doing" })).join("")}</div>` : (lq.trim() ? emptyState("No matches", lstatus === "all" ? "Nothing on your shelf matches that." : "Try the All tab, or search in Find.") : lflag ? emptyState(lflag === "fav" ? "No favourites here" : "Nothing marked excited", lflag === "fav" ? "Tap Favourite on a title you loved." : "Tap Excited on a title you can't wait for.") : emptyState(emptyMsg[0], ltype === "all" ? emptyMsg[1] : `No ${kind} here yet.`))}</div>`;
   }
@@ -455,13 +508,14 @@
   const sheet = $("sheet"), sin = $("sheetIn"), scrim = $("scrim");
   let current = null, sheetMode = "", returnTo = "";
   function openSheet(html, mode) {
+    commitTopicNotes();
     sheetMode = mode; sin.innerHTML = html; sin.scrollTop = 0;
     document.body.style.overflow = "hidden";
     scrim.classList.add("on"); requestAnimationFrame(() => sheet.classList.add("on"));
   }
   function closeSheet() {
     sheet.classList.remove("on"); scrim.classList.remove("on"); document.body.style.overflow = "";
-    current = null; sheetMode = ""; returnTo = ""; openList = ""; render(); drawTarget();
+    current = null; sheetMode = ""; returnTo = ""; commitTopicNotes(); openList = ""; openTopic = ""; render(); drawTarget();
     if (tab === "search" && found.length && $("q").value.trim()) $("sres").querySelectorAll("[data-quick]").forEach(b => { const it = items.find(i => i.id === b.dataset.quick) || found.find(i => i.id === b.dataset.quick); if (it) { const on = inTarget(it); b.classList.toggle("on", on); b.innerHTML = on ? IC.check : IC.plus; } });
   }
   scrim.onclick = () => { if (Date.now() - tapAt > 450) closeSheet(); }; // ignore the click that follows a tap-to-open
@@ -491,7 +545,7 @@
 
     return `${closeBtn}
       <div class="d-hero"><div class="bd" id="dbd"></div></div>
-      <div class="d-top">${art(it, { size: "w342" })}<div><h2>${esc(it.title)}</h2><div class="d-meta">${esc(facts.join(" · "))}</div>${it.by ? `<div class="d-meta">${esc(it.by)}</div>` : ""}${(it.collections || []).length ? `<div class="chips" style="margin-top:8px">${it.collections.map(c => `<button class="chip inlist" data-golist="${esc(c)}">${esc(c)}</button>`).join("")}</div>` : ""}</div></div>
+      <div class="d-top">${art(it, { size: "w342" })}<div><h2>${esc(it.title)}</h2><div class="d-meta">${esc(facts.join(" · "))}</div>${it.by ? `<div class="d-meta">${esc(it.by)}</div>` : ""}${(it.collections || []).length || (it.topics || []).filter(topicById).length ? `<div class="chips" style="margin-top:8px">${(it.collections || []).map(c => `<button class="chip inlist" data-golist="${esc(c)}">${esc(c)}</button>`).join("")}${(it.topics || []).map(topicById).filter(Boolean).map(t => `<button class="chip intopic" data-gotopic="${esc(t.id)}">? ${esc(t.q)}</button>`).join("")}</div>` : ""}</div></div>
       <div class="d-body">
         <div class="status" role="group" aria-label="Status">
           ${[["want", "Want to " + VERB[it.type].toLowerCase()], ["doing", DOING[it.type]], ["done", SEEN[it.type]]].map(([k, l]) => `<button data-status="${k}" aria-pressed="${onShelf && it.status === k}">${esc(l)}</button>`).join("")}
@@ -517,6 +571,11 @@
         <div class="d-sec"><h3>Lists</h3>
           <div class="lchk">${collections().map(c => { const on = (it.collections || []).includes(c); return `<button data-${on ? "untag" : "tag"}="${esc(c)}" aria-pressed="${on}"><span class="box">${on ? IC.check : ""}</span>${esc(c)}</button>`; }).join("")}</div>
           <div class="tagin" style="margin-top:8px"><input id="tagq" placeholder="${collections().length ? "New list…" : "Make a list, like Anime for a weekend"}" enterkeyhint="done"><button class="btn" data-act="addtag" style="min-height:36px">Add</button></div>
+        </div>
+
+        <div class="d-sec"><h3>Helps me learn about</h3>
+          <div class="lchk">${topics.map(t => { const on = (it.topics || []).includes(t.id); return `<button data-${on ? "untopic" : "linktopic"}="${esc(t.id)}" aria-pressed="${on}"><span class="box">${on ? IC.check : ""}</span>${esc(t.q)}</button>`; }).join("")}</div>
+          <div class="tagin" style="margin-top:8px"><input id="topq" placeholder="${topics.length ? "New topic…" : "Something you're curious about"}" enterkeyhint="done"><button class="btn" data-act="addtopic" style="min-height:36px">Add</button></div>
         </div>
 
         <div class="d-sec"><h3>Diary</h3>
@@ -588,12 +647,28 @@
     const it = current; const a = b.dataset.act;
     if (a === "close") {
       if (sheetMode === "log" && it) { showDetail(it); return; }
-      if (sheetMode === "detail" && returnTo) { const r = returnTo; returnTo = ""; showList(r); return; }
+      if (sheetMode === "detail" && returnTo) { const r = returnTo; returnTo = ""; r.startsWith(TT) ? showTopic(r.slice(3)) : showList(r); return; }
       if (sheetMode === "listform" && openList) { showList(openList); return; }
+      if (sheetMode === "topicform" && openTopic) { showTopic(openTopic); return; }
       closeSheet(); return;
     }
-    if (b.dataset.open && !it) { const x = items.find(i => i.id === b.dataset.open); if (x) { returnTo = openList; showDetail(x); } return; }
+    if (b.dataset.open && !it) { const x = items.find(i => i.id === b.dataset.open); if (x) { returnTo = back(); showDetail(x); } return; }
     if (b.dataset.golist) { showList(b.dataset.golist); return; }
+    if (b.dataset.gotopic) { showTopic(b.dataset.gotopic); return; }
+    if (b.dataset.tstatus) { const t = topicById(openTopic); if (!t) return; commitTopicNotes(); t.status = b.dataset.tstatus; saveTopics(); sin.querySelectorAll("[data-tstatus]").forEach(x => x.setAttribute("aria-pressed", x.dataset.tstatus === t.status)); if (t.status === "got") toast("Nice, marked as Got it"); return; }
+    if (a === "edittopic") { commitTopicNotes(); topicForm(openTopic); return; }
+    if (a === "findtopic") { commitTopicNotes(); target = TT + openTopic; closeSheet(); go("search"); if (!$("q").value.trim()) $("sres").innerHTML = searchHint(); return; }
+    if (a === "savetopic") {
+      const q = $("tq").value.trim().replace(/\s+/g, " "), id = b.dataset.tid; if (!q) return toast("Write what you're curious about");
+      let t; if (id) { t = topicById(id); t.q = q; saveTopics(); } else t = newTopic(q);
+      toast(id ? "Topic saved" : "Topic added"); showTopic(t.id); return;
+    }
+    if (a === "deltopic") {
+      if (b.dataset.confirm !== "1") { b.dataset.confirm = "1"; b.textContent = "Tap again to delete"; return; }
+      const id = b.dataset.tid; topics = topics.filter(t => t.id !== id); items.forEach(i => { if (i.topics) i.topics = i.topics.filter(x => x !== id); });
+      if (target === TT + id) target = "";
+      saveTopics(); save(); openTopic = ""; toast("Topic deleted"); closeSheet(); return;
+    }
     if (a === "editlist") { listForm(openList); return; }
     if (a === "findfor") { target = openList; closeSheet(); go("search"); if (!$("q").value.trim()) $("sres").innerHTML = searchHint(); return; }
     if (b.dataset.target !== undefined) { target = b.dataset.target; closeSheet(); return; }
@@ -624,7 +699,7 @@
       if (s.status === k) s.status = "none"; else { s.status = k; if (k === "doing") s.started = Date.now(); }
       save(); toast(s.status === "doing" ? `Marked as ${DOING[s.type].toLowerCase()}` : s.status === "want" ? "Added to Want to" : "Status cleared"); refresh(); return;
     }
-    if (b.dataset.open) { const x = items.find(i => i.id === b.dataset.open); if (x) { returnTo = openList; showDetail(x); } return; }
+    if (b.dataset.open) { const x = items.find(i => i.id === b.dataset.open); if (x) { returnTo = back(); showDetail(x); } return; }
     if (a === "want") { const s = ensure(it); s.status = s.status === "want" ? "none" : "want"; current = s; save(); toast(s.status === "want" ? "Added to your shelf" : "Removed from Want to"); refresh(); }
     else if (a === "seen") seenToday(it);
     else if (a === "log") { current = ensure(it); save(); showLog(current); }
@@ -645,6 +720,13 @@
       current = s; save(); refresh();
     }
     else if (a === "addtag") addTagFromInput();
+    else if (b.dataset.linktopic || b.dataset.untopic) {
+      const s = ensure(it); s.topics = s.topics || [];
+      if (b.dataset.linktopic) { linkTopic(s, b.dataset.linktopic); if (s.status === "none") s.status = "want"; }
+      else s.topics = s.topics.filter(x => x !== b.dataset.untopic);
+      current = s; save(); refresh();
+    }
+    else if (a === "addtopic") addTopicFromInput();
     else if (b.dataset.editlog) showLog(it, it.logs.find(l => l.id === b.dataset.editlog));
     else if (b.dataset.dellog) {
       const l = it.logs.find(x => x.id === b.dataset.dellog); if (l?.photo) delPhoto(l.photo);
@@ -682,13 +764,19 @@
   });
   sin.addEventListener("focusout", e => {
     if (e.target.id === "note") commitNote();
+    if (e.target.id === "tnotes") commitTopicNotes();
     if (e.target.id === "prog" && current) { current.progress = e.target.value.trim(); save(); }
   });
   function addTagFromInput() {
     const v = ($("tagq")?.value || "").trim(); if (!v || !current) return;
     const s = ensure(current); addToList(s, v); current = s; save(); toast(`Added to ${v}`); refresh();
   }
+  function addTopicFromInput() {
+    const v = ($("topq")?.value || "").trim(); if (!v || !current) return;
+    const t = newTopic(v); const s = ensure(current); linkTopic(s, t.id); if (s.status === "none") s.status = "want"; current = s; save(); toast("Linked to your topic"); refresh();
+  }
   sin.addEventListener("keydown", e => {
+    if (e.target.id === "topq" && e.key === "Enter") { e.preventDefault(); addTopicFromInput(); }
     if (e.target.id === "tagq" && e.key === "Enter") { e.preventDefault(); addTagFromInput(); }
     if (e.target.id === "newtarget" && e.key === "Enter") { e.preventDefault(); sin.querySelector('[data-act="newtarget"]')?.click(); }
     if (e.target.id === "prog" && e.key === "Enter") { e.preventDefault(); e.target.blur(); }
@@ -720,7 +808,7 @@
     const b = e.target.closest("button"); if (!b) return;
     if (b.id === "sdone" || b.dataset.act === "close") { saveSettings(); closeSheet(); }
     else if (b.id === "exp") {
-      const blob = new Blob([JSON.stringify({ app: "shelf", v: 2, items }, null, 1)], { type: "application/json" });
+      const blob = new Blob([JSON.stringify({ app: "shelf", v: 3, items, lists, topics }, null, 1)], { type: "application/json" });
       const file = new File([blob], `shelf-backup-${ymd(new Date())}.json`, { type: "application/json" });
       try {
         if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: "Shelf backup" });
@@ -735,7 +823,9 @@
       const d = JSON.parse(await e.target.files[0].text()); const inc = migrate(Array.isArray(d) ? d : d.items);
       const ids = new Set(items.map(i => i.id)); let n = 0;
       inc.forEach(i => { if (i && i.id && i.title && !ids.has(i.id)) { items.push(i); n++; } });
-      save(); $("smsg").textContent = `Imported ${n} item${n === 1 ? "" : "s"}.`;
+      if (Array.isArray(d.lists)) d.lists.forEach(l => { if (l?.name && !lists.some(x => x.name === l.name)) lists.push(l); });
+      if (Array.isArray(d.topics)) d.topics.forEach(t => { if (t?.id && t.q && !topicById(t.id)) topics.push(t); });
+      syncLists(); saveTopics(); save(); $("smsg").textContent = `Imported ${n} item${n === 1 ? "" : "s"}.`;
     } catch { $("smsg").textContent = "That file isn't a Shelf backup."; }
     e.target.value = "";
   });
@@ -753,7 +843,7 @@
     const id = st.el.dataset.open, it = items.find(i => i.id === id) || found.find(i => i.id === id);
     if (!it) return;
     tapAt = Date.now();
-    if (sheet.contains(st.el)) returnTo = openList;
+    if (sheet.contains(st.el)) returnTo = back();
     showDetail(it);
   }, true);
   document.addEventListener("pointercancel", () => { tapStart = null; }, true);
@@ -770,8 +860,10 @@
     const s = e.target.closest("[data-seen]"); if (s) { const it = items.find(i => i.id === s.dataset.seen); if (it) { current = it; seenToday(it); } return; }
     const m = e.target.closest("[data-more]"); if (m) { if (m.dataset.more === "doing") { lstatus = "doing"; ltype = "all"; lflag = ""; } else if (m.dataset.more === "excited") { lstatus = "want"; ltype = "all"; lflag = "excited"; } else { lstatus = "want"; ltype = m.dataset.more; } go("library"); return; }
     const lc = e.target.closest("[data-list]"); if (lc && !sheet.contains(lc)) { showList(lc.dataset.list); return; }
+    const tc = e.target.closest("[data-topic]"); if (tc && !sheet.contains(tc)) { showTopic(tc.dataset.topic); return; }
     const a = e.target.closest("[data-act]"); if (!a || sheet.contains(a)) return;
     if (a.dataset.act === "newlist") { openList = ""; listForm(""); return; }
+    if (a.dataset.act === "newtopic") { openTopic = ""; topicForm(""); return; }
     if (a.dataset.act === "target") { showTargetPicker(); return; }
     if (a.dataset.act === "settings") showSettings();
     if (a.dataset.act === "find") go("search");
