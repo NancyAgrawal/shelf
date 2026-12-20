@@ -1,6 +1,7 @@
 // Shelf: a personal read & watch tracker. Data stays in this browser (localStorage).
 (() => {
-  const KEY = "shelf.v1", TOK = "shelf.tmdb";
+  const KEY = "shelf.v1", TOK = "shelf.tmdb", RELAY = "shelf.relay";
+  const relay = () => (localStorage.getItem(RELAY) || "").trim().replace(/\/+$/, "");
   const TYPES = { movie: "Film", series: "Series", book: "Book", youtube: "YouTube", article: "Article" };
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -29,7 +30,8 @@
   }
 
   function cover(it, cls = "poster") {
-    const src = safeUrl(it.img);
+    let src = safeUrl(it.img);
+    if (src && relay() && src.startsWith("https://image.tmdb.org/t/p/")) src = relay() + "/img/" + src.slice(27);
     return src ? `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" onerror="this.outerHTML='<div class=&quot;ph&quot;>'+this.dataset.t+'</div>'" data-t="${esc(esc(it.title))}">` : `<div class="ph">${esc(it.title)}</div>`;
   }
 
@@ -68,9 +70,10 @@
   }
 
   async function searchScreen(q) {
-    const tok = localStorage.getItem(TOK);
-    if (!tok) return { note: "Add your TMDB token in Settings (⚙) to search films and series." };
-    const d = await getJSON("https://api.themoviedb.org/3/search/multi?include_adult=false&query=" + encodeURIComponent(q), { headers: { Authorization: "Bearer " + tok.trim(), accept: "application/json" } });
+    const tok = localStorage.getItem(TOK), r = relay(), path = "/3/search/multi?include_adult=false&query=" + encodeURIComponent(q);
+    if (!tok && !r) return { note: "Add your relay address or TMDB token in Settings (⚙) to search films and series." };
+    const d = r ? await getJSON(r + path)
+      : await getJSON("https://api.themoviedb.org" + path, { headers: { Authorization: "Bearer " + tok.trim(), accept: "application/json" } });
     return {
       rows: (d.results || []).filter(r => r.media_type === "movie" || r.media_type === "tv").slice(0, 12).map(r => ({
         type: r.media_type === "tv" ? "series" : "movie",
@@ -182,8 +185,12 @@
   }
 
   // ---------- settings / backup ----------
-  $("gear").onclick = () => { $("tok").value = localStorage.getItem(TOK) || ""; $("smsg").textContent = ""; $("settings").showModal(); };
-  $("settings").addEventListener("close", () => { const t = $("tok").value.trim(); t ? localStorage.setItem(TOK, t) : localStorage.removeItem(TOK); });
+  $("gear").onclick = () => { $("tok").value = localStorage.getItem(TOK) || ""; $("rly").value = localStorage.getItem(RELAY) || ""; $("smsg").textContent = ""; $("settings").showModal(); };
+  $("settings").addEventListener("close", () => {
+    const t = $("tok").value.trim(); t ? localStorage.setItem(TOK, t) : localStorage.removeItem(TOK);
+    let r = $("rly").value.trim(); if (r && !/^https:\/\//.test(r)) r = "https://" + r;
+    r ? localStorage.setItem(RELAY, r) : localStorage.removeItem(RELAY); draw();
+  });
   $("exp").onclick = async () => {
     const blob = new Blob([JSON.stringify({ app: "shelf", v: 1, items }, null, 1)], { type: "application/json" });
     const file = new File([blob], `shelf-backup-${new Date().toLocaleDateString("en-CA")}.json`, { type: "application/json" });

@@ -28,6 +28,9 @@
 <dialog id="settings">
   <form method="dialog" id="sf">
     <h2>Settings</h2>
+    <label for="rly">Relay address (best on Jio)</label>
+    <input id="rly" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="https://shelf-relay.yourname.workers.dev">
+    <p class="m">With a relay, film and series search goes through Cloudflare and you don't need a token here.</p>
     <label for="tok">TMDB API Read Access Token</label>
     <textarea id="tok" rows="3" autocomplete="off" spellcheck="false" placeholder="Paste it here once. It stays on this phone."></textarea>
     <p class="m">Needed for film and series posters. Books, YouTube and articles work without it.</p>
