@@ -374,19 +374,54 @@ html{touch-action:manipulation}
 .chip.intopic{background:#b48cff22;color:#d6c2ff;font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #topsugg{margin-top:8px}
 #topsugg:empty{display:none}
-/* ---------- state vs action ----------
-   Actions (do something) = solid buttons: .btn.pri cream, .btn grey, purple .tbtn.
-   States (this is true / selected) = never solid: a tinted fill, a coloured ring, and a tick. */
-.status{background:none;border:1px solid var(--line);padding:3px;gap:3px}
-.status button,.seg button,.seg3 button,.pill{transition:background .2s,color .2s,box-shadow .2s}
-.status button[aria-pressed=true]{background:#ffffff12;color:var(--ink);box-shadow:inset 0 0 0 1.5px #f3efe8b3}
-.status button[data-status=done][aria-pressed=true]{background:#ff5a3624;color:var(--acc2);box-shadow:inset 0 0 0 1.5px var(--acc)}
-.status button[aria-pressed=true]::before{content:"";display:inline-block;width:9px;height:5px;border-left:2px solid currentColor;border-bottom:2px solid currentColor;transform:translateY(-3px) rotate(-45deg);margin-right:8px}
-.seg,.seg3{background:none;box-shadow:inset 0 0 0 1px var(--line)}
-.seg button[aria-pressed=true],.seg3 button[aria-pressed=true],.pill[aria-pressed=true]{background:#ffffff14;color:var(--ink);box-shadow:inset 0 0 0 1.5px #f3efe899}
-.pill{background:none;box-shadow:inset 0 0 0 1px var(--line)}
-.pill.col[aria-pressed=true],.flagp[aria-pressed=true]{background:#ff5a3624!important;color:var(--acc2)!important;box-shadow:inset 0 0 0 1.5px var(--acc)}
-.tpage .seg3 button[aria-pressed=true]{background:#c4b2ff24;color:var(--tp);box-shadow:inset 0 0 0 1.5px var(--tp)}
-.flags button[aria-pressed=true]{background:#ff5a3624;color:var(--acc2);border-color:var(--acc)}
-.flags button[data-flag=excited][aria-pressed=true]{background:#ffd16622;color:#ffd166;border-color:#ffd166}
+/* ---------- selected vs selectable vs action ----------
+   Selected = solid white. Could be selected = see-through tint. Actions = orange (or grey for secondary). */
+:root{--opt:#ffffff12}
+.btn.pri{background:var(--acc);color:#fff}
+.status{background:none;border:0;padding:0;gap:8px}
+.status button{display:flex;align-items:center;justify-content:center;gap:6px;background:var(--opt);color:#cfc9bf;border-radius:12px;padding:0 6px;transition:background .2s,color .2s}
+.status button .ic{width:17px;height:17px}
+.status button[aria-pressed=true],.status button[data-status=done][aria-pressed=true]{background:var(--ink);color:#0b0b0d}
+.seg,.seg3{background:none;box-shadow:none;padding:0;gap:6px}
+.seg{display:inline-flex}
+.seg button,.seg3 button,.pill{background:var(--opt);color:#cfc9bf;box-shadow:none;transition:background .2s,color .2s}
+.seg button[aria-pressed=true],.seg3 button[aria-pressed=true],.pill[aria-pressed=true],.pill.col[aria-pressed=true],.flagp[aria-pressed=true],.tpage .seg3 button[aria-pressed=true]{background:var(--ink)!important;color:#0b0b0d!important;box-shadow:none}
+.flags button{border:0;background:var(--opt);color:#cfc9bf}
+.flags button[aria-pressed=true],.flags button[data-flag=excited][aria-pressed=true]{background:var(--ink);color:#0b0b0d;border:0}
+.flags button[data-flag=fav][aria-pressed=true] svg,.flagp[data-flf=fav][aria-pressed=true] svg{fill:#ff5a36;stroke:#ff5a36}
+.flags button[data-flag=excited][aria-pressed=true] svg{fill:#e0a100;stroke:#e0a100}
+.flags button[data-act=logfav][aria-pressed=true] svg{fill:#ff5a36;stroke:#ff5a36}
+.lchk .box{border-radius:50%;background:var(--opt);border-color:#ffffff38}
+.lchk button[aria-pressed=true] .box,.pick .pl-t[aria-pressed=true] .box,.tchk button[aria-pressed=true] .box{background:var(--ink);border-color:var(--ink)}
+.lchk button[aria-pressed=true] .box svg,.pick .pl-t[aria-pressed=true] .box svg,.tchk button[aria-pressed=true] .box svg{stroke:#0b0b0d}
 .flag.exc{color:#ffd166}
+/* ---------- library, decluttered ---------- */
+.lh{display:flex;justify-content:space-between;align-items:flex-start}
+.lh .sbtn{background:var(--opt);margin-top:-2px}
+.lh .sbtn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.lh .sbtn[aria-expanded=true]{background:var(--ink);color:#0b0b0d}
+.ltabs{margin-bottom:12px}
+.lsearch{margin-bottom:12px}
+.lchips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 calc(-1*var(--gutter));padding:0 var(--gutter) 2px}
+.lchips::-webkit-scrollbar{display:none}
+.lchips .pill{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.lchips .n{font-size:12px;opacity:.6;font-weight:600}
+.lchips .fbtn{margin-left:auto;padding:0 12px}
+.lchips .fbtn .ic{width:17px;height:17px}
+.fsum{padding:0 var(--gutter);margin:4px 0 0;font-size:13px;color:var(--mute)}
+.fsum button{color:var(--acc2);font-size:13px;margin-left:6px;min-height:32px}
+.lshelf{margin-top:8px}
+.lgrid3{grid-template-columns:repeat(3,minmax(0,1fr));gap:20px 12px}
+.lgrid3 .tile .t{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.lgrid3 .tile .s{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fpills{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+/* bars stay on the real screen bottom even when iOS reports a short viewport */
+.tabs{bottom:calc(-1 * var(--vgap,0px))}
+.sheet{bottom:calc(-1 * var(--vgap,0px))}
+.lrow{display:flex;gap:6px;align-items:center}
+.lrow .lchips{flex:1;min-width:0;margin:0 0 0 calc(-1*var(--gutter));padding:0 0 2px var(--gutter)}
+.lchips .pill{padding:0 12px}
+.lrow .fbtn{flex:none;display:inline-flex;align-items:center;gap:4px;padding:0 12px;margin:0}
+.lrow .fbtn .ic{width:17px;height:17px}
+.lrow .fbtn .n{font-size:12px;font-weight:700}
+.lchips .pill{padding:0 10px;font-size:14px}.lrow .lchips{gap:5px}

@@ -261,8 +261,22 @@
     root.style.display = "none"; void root.offsetHeight; root.style.display = "";
     scrollTo(0, y); si.scrollTop = sy;
   }
-  const unstickSoon = () => { setTimeout(unstickViewport, 150); setTimeout(unstickViewport, 600); };
+  // If iOS still reports a short viewport in the Home Screen app, push the bars down by the missing height.
+  const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+  function fixGap() {
+    let gap = 0;
+    if (standalone && !isTyping()) {
+      const full = innerHeight > innerWidth ? Math.max(screen.height, screen.width) : Math.min(screen.height, screen.width);
+      gap = full - innerHeight; if (gap < 2 || gap > 220) gap = 0;
+    }
+    document.documentElement.style.setProperty("--vgap", gap + "px");
+  }
+  addEventListener("resize", () => setTimeout(fixGap, 50));
+  window.visualViewport?.addEventListener("resize", () => setTimeout(fixGap, 50));
+  fixGap();
+  const unstickSoon = () => { setTimeout(() => { unstickViewport(); fixGap(); }, 150); setTimeout(() => { unstickViewport(); fixGap(); }, 600); };
   document.addEventListener("focusout", e => { if (e.target.matches?.("input,textarea,select")) unstickSoon(); });
+  document.addEventListener("focusin", e => { if (e.target.matches?.("input,textarea,select")) document.documentElement.style.setProperty("--vgap", "0px"); });
   window.visualViewport?.addEventListener("resize", () => { if (!isTyping()) unstickSoon(); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) unstickSoon(); });
   $("tabs").addEventListener("click", e => { const b = e.target.closest("[data-tab]"); if (b) b.dataset.tab === tab ? window.scrollTo({ top: 0, behavior: "smooth" }) : go(b.dataset.tab); });
@@ -501,10 +515,11 @@
   $("sres").addEventListener("touchstart", () => { if (document.activeElement === $("q")) $("q").blur(); }, { passive: true });
 
   // ---------- library ----------
-  let lstatus = "want", ltype = "all", lflag = "", lq = "", ltab = "titles", showLearned = false, someAll = false;
+  let lstatus = "want", ltype = "all", lflag = "", lq = "", ltab = "titles", showLearned = false, someAll = false, lsOpen = false;
   const LT = [["all", "All"], ["movie", "Films"], ["series", "Series"], ["book", "Books"], ["youtube", "YouTube"], ["article", "Articles"]];
   function libTabs() { return `<div class="seg3 ltabs" role="tablist">${[["titles", IC.film, "Titles"], ["lists", IC.grid, "Lists"], ["topics", IC.bulb, "Topics"]].map(([k, i, l]) => `<button role="tab" data-ltab="${k}" aria-selected="${ltab === k}" aria-pressed="${ltab === k}">${i}${l}</button>`).join("")}</div>`; }
-  const lsearch = ph => `<div class="lsearch">${IC.search}<input id="lq" type="search" value="${esc(lq)}" placeholder="${ph}" autocomplete="off" autocapitalize="off"><button type="button" class="clr" id="lqx" aria-label="Clear search" ${lq ? "" : "hidden"}><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 9 6 6M15 9l-6 6"/></svg></button></div>`;
+  const libHead = ph => `<div class="ph-head"><div class="lh"><h1>Library</h1><button class="iconbtn sbtn" data-act="lsopen" aria-label="Search" aria-expanded="${lsOpen || !!lq}">${IC.search}</button></div>${libTabs()}${lsOpen || lq ? lsearch(ph) : ""}`;
+  const lsearch = ph => `<div class="lsearch">${IC.search}<input id="lq" type="search" value="${esc(lq)}" placeholder="${ph}" autocomplete="off" autocapitalize="off"><button type="button" class="clr" id="lqx" aria-label="Clear search"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 9 6 6M15 9l-6 6"/></svg></button></div>`;
   function renderLibrary() {
     if (ltab === "lists") return renderLibLists();
     if (ltab === "topics") return renderLibTopics();
@@ -515,18 +530,28 @@
     if (lq.trim()) v = searchShelf(lq, v);
     const kind = (LT.find(x => x[0] === ltype) || LT[0])[1].toLowerCase();
     const emptyMsg = { want: ["Nothing saved yet", "Titles you mark Want to show up here."], doing: ["Nothing in progress", "Start something and it shows up here, with where you're up to."], done: ["Nothing finished yet", "Log something as finished and it lands here."], all: ["Your library is empty", "Find a film, series or book to get started."] }[lstatus];
+    const base = items.filter(i => (ltype === "all" || i.type === ltype) && (!lflag || i[lflag]));
+    const cnt = k => base.filter(i => k === "all" ? i.status !== "none" || (i.collections || []).length || (i.topics || []).length : i.status === k).length;
+    const nf = (ltype !== "all") + !!lflag;
     $("p-library").innerHTML = `
-      <div class="ph-head"><h1>Library</h1>${libTabs()}
-        ${lsearch("Search titles")}
-        <div class="seg">${[["want", "Want to"], ["doing", "In progress"], ["done", "Finished"], ["all", "All"]].map(([k, l]) => `<button aria-pressed="${lstatus === k}" data-ls="${k}">${l}</button>`).join("")}</div>
-        <div class="pills">${[["excited", IC.spark + " Excited"], ["fav", IC.heart + " Favourites"]].map(([k, l]) => `<button class="pill flagp" aria-pressed="${lflag === k}" data-lf="${k}">${l}</button>`).join("")}${LT.map(([k, l]) => `<button class="pill" aria-pressed="${ltype === k}" data-lt="${k}">${l}</button>`).join("")}</div>
+      ${libHead("Search titles")}
+        <div class="lrow"><div class="lchips">${[["want", "Want to"], ["doing", "In progress"], ["done", "Finished"], ["all", "All"]].map(([k, l]) => `<button class="pill" aria-pressed="${lstatus === k}" data-ls="${k}">${l}${lstatus === k ? `<span class="n">${cnt(k)}</span>` : ""}</button>`).join("")}</div><button class="pill fbtn" data-act="lfilter" aria-pressed="${nf > 0}" aria-label="Filter">${IC.sliders}${nf ? `<span class="n">${nf}</span>` : ""}</button></div></div>
       </div>
-      <div class="shelf"><div class="shelf-h"><h3>${lq.trim() ? "Matches" : esc({ want: "Want to", doing: "In progress", done: "Finished", all: "Everything" }[lstatus])}</h3><span class="mute small">${v.length}</span></div>
-      ${v.length ? `<div class="grid">${v.map(i => tile(i, { tag: ltype === "all", prog: lstatus === "doing" })).join("")}</div>` : (lq.trim() ? emptyState("No matches", lstatus === "all" ? "Nothing on your shelf matches that." : "Try the All tab, or search in Find.") : lflag ? emptyState(lflag === "fav" ? "No favourites here" : "Nothing marked excited", lflag === "fav" ? "Tap Favourite on a title you loved." : "Tap Excited on a title you can't wait for.") : emptyState(emptyMsg[0], ltype === "all" ? emptyMsg[1] : `No ${kind} here yet.`))}</div>`;
+      <div class="shelf lshelf">${nf ? `<p class="fsum">${esc([ltype !== "all" ? (LT.find(x => x[0] === ltype) || LT[0])[1] : "", lflag === "fav" ? "Favourites" : lflag === "excited" ? "Excited" : ""].filter(Boolean).join(" · "))} <button data-act="lclear">Clear</button></p>` : ""}
+      ${v.length ? `<div class="grid lgrid3">${v.map(i => tile(i, { prog: lstatus === "doing" })).join("")}</div>` : (lq.trim() ? emptyState("No matches", lstatus === "all" ? "Nothing on your shelf matches that." : "Try the All tab, or search in Find.") : lflag ? emptyState(lflag === "fav" ? "No favourites here" : "Nothing marked excited", lflag === "fav" ? "Tap Favourite on a title you loved." : "Tap Excited on a title you can't wait for.") : emptyState(emptyMsg[0], ltype === "all" ? emptyMsg[1] : `No ${kind} here yet.`))}</div>`;
+  }
+  function showLibFilter() {
+    current = null;
+    openSheet(`${closeBtn}<div class="d-body" style="padding-top:56px">
+      <h2>Filter</h2>
+      <h4 class="ph">Type</h4><div class="fpills">${LT.map(([k, l]) => `<button class="pill" aria-pressed="${ltype === k}" data-flt="${k}">${l}</button>`).join("")}</div>
+      <h4 class="ph">Only show</h4><div class="fpills">${[["excited", IC.spark + " Excited"], ["fav", IC.heart + " Favourites"]].map(([k, l]) => `<button class="pill flagp" aria-pressed="${lflag === k}" data-flf="${k}">${l}</button>`).join("")}</div>
+      <div class="row" style="margin-top:26px"><button class="btn" data-act="fclear" style="flex:1">Clear</button><button class="btn pri" data-act="fdone" style="flex:1">Done</button></div>
+    </div>`, "lfilter");
   }
   function renderLibLists() {
     const q = lq.trim(), v = q ? lists.filter(l => fuzzy(q, { title: l.name, by: l.desc || "" }) > 0 || l.name.toLowerCase().includes(q.toLowerCase())) : lists;
-    $("p-library").innerHTML = `<div class="ph-head"><h1>Library</h1>${libTabs()}${lsearch("Search lists")}</div>
+    $("p-library").innerHTML = `${libHead("Search lists")}</div>
       <div class="lgrid">${v.map(listCard).join("")}${q ? "" : newListCard}</div>
       ${q && !v.length ? emptyState("No lists match", "Try another word.") : ""}`;
   }
@@ -537,7 +562,7 @@
     const ex = by("exploring").sort((a, b) => b.updated - a.updated), sd = by("someday").sort((a, b) => b.created - a.created), ln = by("learned").sort((a, b) => b.updated - a.updated);
     const grp = (title, n, body, extra = "") => `<div class="tgrp"><div class="tgh"><h3>${title} · ${n}</h3>${extra}</div>${body}</div>`;
     const sdShown = q || someAll ? sd : sd.slice(0, 6);
-    $("p-library").innerHTML = `<div class="ph-head"><h1>Library</h1>${libTabs()}${lsearch("Search topics and notes")}</div>
+    $("p-library").innerHTML = `${libHead("Search topics and notes")}</div>
       <div class="wrap tlist">
       ${!topics.length ? `<div class="empty"><h2>Nothing yet</h2><p>Questions you're curious about live here. Add them now, come back whenever.</p><button class="btn tacc" data-act="add-topic">Add a topic</button></div>` : `
       <button class="newtopic" data-act="add-topic">${IC.plus} Something you're curious about</button>
@@ -551,6 +576,9 @@
     const tb = e.target.closest("[data-ltab]"); if (tb) { if (ltab !== tb.dataset.ltab) { ltab = tb.dataset.ltab; lq = ""; renderLibrary(); window.scrollTo(0, 0); } return; }
     const ab = e.target.closest("[data-act]");
     if (ab && ab.dataset.act === "someall") { someAll = true; renderLibrary(); return; }
+    if (ab && ab.dataset.act === "lsopen") { lsOpen = !(lsOpen || lq); if (!lsOpen) lq = ""; renderLibrary(); if (lsOpen) $("lq")?.focus(); return; }
+    if (ab && ab.dataset.act === "lfilter") { showLibFilter(); return; }
+    if (ab && ab.dataset.act === "lclear") { ltype = "all"; lflag = ""; renderLibrary(); return; }
     if (ab && ab.dataset.act === "learned") { showLearned = !showLearned; renderLibrary(); return; }
     const b = e.target.closest("[data-ls],[data-lt],[data-lf]"); if (!b) return;
     if (b.dataset.ls) lstatus = b.dataset.ls; else if (b.dataset.lf) lflag = lflag === b.dataset.lf ? "" : b.dataset.lf; else ltype = b.dataset.lt;
@@ -559,12 +587,12 @@
   // Library search: filter as you type without losing the cursor.
   let lqt;
   $("p-library").addEventListener("input", e => {
-    if (e.target.id !== "lq") return; lq = e.target.value; clearTimeout(lqt); $("lqx").hidden = !lq;
+    if (e.target.id !== "lq") return; lq = e.target.value; clearTimeout(lqt);
     lqt = setTimeout(() => { const pos = e.target.selectionStart; renderLibrary(); const el = $("lq"); el.focus({ preventScroll: true }); try { el.setSelectionRange(pos, pos); } catch {} }, 120);
   });
   $("p-library").addEventListener("pointerdown", e => { if (e.target.closest("#lqx")) e.preventDefault(); });
   $("p-library").addEventListener("click", e => {
-    if (!e.target.closest("#lqx")) return; clearTimeout(lqt); lq = ""; renderLibrary(); $("lq").focus({ preventScroll: true });
+    if (!e.target.closest("#lqx")) return; clearTimeout(lqt); if (!lq) { lsOpen = false; renderLibrary(); return; } lq = ""; renderLibrary(); $("lq").focus({ preventScroll: true });
   });
   function emptyState(title, text, btn = "") { return `<div class="empty"><h2>${esc(title)}</h2><p>${esc(text)}</p>${btn}</div>`; }
 
@@ -642,6 +670,11 @@
     film: '<svg class="ic" viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M9 7h6"/></svg>',
     link: '<svg class="ic" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
     note: '<svg class="ic" viewBox="0 0 24 24"><path d="M5 4h14v12l-4 4H5z"/><path d="M9 9h6M9 13h4"/></svg>',
+    bookmark: '<svg class="ic" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg>',
+    play: '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m10 8.5 5 3.5-5 3.5z"/></svg>',
+    bookopen: '<svg class="ic" viewBox="0 0 24 24"><path d="M3 5h6a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H3zM21 5h-6a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h7z"/></svg>',
+    checkc: '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>',
+    sliders: '<svg class="ic" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>',
     chev: '<svg class="ic chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>', ext: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg>'
   };
 
@@ -658,7 +691,7 @@
       <div class="d-top">${art(it, { size: "w342" })}<div><h2>${esc(it.title)}</h2><div class="d-meta">${esc(facts.join(" · "))}</div>${it.by ? `<div class="d-meta">${esc(it.by)}</div>` : ""}${(it.collections || []).length || (it.topics || []).filter(topicById).length ? `<div class="chips" style="margin-top:8px">${(it.collections || []).map(c => `<button class="chip inlist" data-golist="${esc(c)}">${IC.grid}${esc(c)}</button>`).join("")}${(it.topics || []).map(topicById).filter(Boolean).map(t => `<button class="chip intopic" data-gotopic="${esc(t.id)}">${IC.bulb}${esc(t.q)}</button>`).join("")}</div>` : ""}</div></div>
       <div class="d-body">
         <div class="status" role="group" aria-label="Status">
-          ${[["want", "Want to " + VERB[it.type].toLowerCase()], ["doing", DOING[it.type]], ["done", SEEN[it.type]]].map(([k, l]) => `<button data-status="${k}" aria-pressed="${onShelf && it.status === k}">${esc(l)}</button>`).join("")}
+          ${[["want", "Want to", IC.bookmark], ["doing", DOING[it.type], VERB[it.type] === "Read" ? IC.bookopen : IC.play], ["done", SEEN[it.type], IC.checkc]].map(([k, l, i]) => `<button data-status="${k}" aria-pressed="${onShelf && it.status === k}">${i}${esc(l)}</button>`).join("")}
         </div>
         <div class="flags">
           ${it.status !== "done" ? `<button data-flag="excited" aria-pressed="${!!(onShelf && it.excited)}">${IC.spark} Excited to ${VERB[it.type].toLowerCase()}</button>` : ""}
@@ -770,6 +803,10 @@
     if (b.dataset.tstatus) { const t = topicById(openTopic); if (!t) return; t.status = b.dataset.tstatus; touchTopic(t); sin.querySelectorAll("[data-tstatus]").forEach(x => x.setAttribute("aria-pressed", x.dataset.tstatus === t.status)); toast({ someday: "Moved to Someday", exploring: "Now exploring, it's on Home", learned: "Nice, moved to Learned" }[t.status]); return; }
     if (b.dataset.delentry) { const t = topicById(openTopic); if (!t) return; if (b.dataset.confirm !== "1") { b.dataset.confirm = "1"; b.textContent = "Tap again"; return; } t.entries = t.entries.filter(x => x.id !== b.dataset.delentry); saveTopics(); const st = sin.scrollTop; showTopic(t.id); sin.scrollTop = st; return; }
     if (a === "tadd") { addToTopic(); return; }
+    if (b.dataset.flt) { ltype = b.dataset.flt; showLibFilter(); renderLibrary(); return; }
+    if (b.dataset.flf) { lflag = lflag === b.dataset.flf ? "" : b.dataset.flf; showLibFilter(); renderLibrary(); return; }
+    if (a === "fclear") { ltype = "all"; lflag = ""; showLibFilter(); renderLibrary(); return; }
+    if (a === "fdone") { closeSheet(); return; }
     if (a === "edittopic") { topicForm(openTopic); return; }
     if (a === "findtopic") { const tid = openTopic; closeSheet(); go("search"); target = TT + tid; drawTarget(); if (!$("q").value.trim()) $("sres").innerHTML = searchHint(); return; }
     if (a === "add-find") { closeSheet(); go("search"); setTimeout(() => $("q").focus(), 50); return; }
