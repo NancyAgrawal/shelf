@@ -197,7 +197,7 @@
     const byType = t => want.filter(i => i.type === t).sort((a, b) => b.added - a.added);
     const rail = (title, list, opts = {}) => list.length ? `<div class="shelf"><div class="shelf-h"><h3>${title}</h3>${opts.more ? `<button data-more="${opts.more}">See all</button>` : ""}</div><div class="rail ${opts.wide ? "wide" : ""}">${list.slice(0, 20).map(i => tile(i, { ...opts, when: opts.sched ? fmtWhen(i.scheduled) : "" })).join("")}</div></div>` : "";
     if (!items.length) {
-      $("p-home").innerHTML = `<div class="topbar"><h1>Shelf</h1>${gear}</div><div class="empty" style="padding-top:28vh"><h2>Your shelf is empty</h2><p>Find a film, series or book, or paste a YouTube or article link.</p><button class="btn pri" data-act="find">Find something</button></div>`;
+      $("p-home").innerHTML = `<div class="topbar static"><h1>Shelf</h1>${gear}</div><div class="empty"><h2>Your shelf is empty</h2><p>Find a film, series or book, or paste a YouTube or article link.</p><button class="btn pri" data-act="find">Find something</button></div>`;
       return;
     }
     const [bd, blur] = hero ? backdropOf(hero) : ["", false];
@@ -207,7 +207,7 @@
           <div class="hero-tx"><div class="eyebrow">${hero.scheduled && hero.scheduled > now - 3 * 3600e3 ? esc(fmtWhen(hero.scheduled)) : hero.status === "doing" ? esc("Currently " + DOING[hero.type].toLowerCase() + (hero.progress ? " · " + hero.progress : "")) : "Up next"}</div><h2>${esc(hero.title)}</h2>
           <div class="meta">${esc([TYPES[hero.type], hero.year, hero.by].filter(Boolean).join(" · "))}</div>
           <div class="row"><button class="btn pri" data-open="${esc(hero.id)}">Details</button><button class="btn ghost" data-seen="${esc(hero.id)}">${SEEN[hero.type]} today</button></div></div></div></div>`
-        : `<div class="topbar" style="position:static;padding:0 0 10px"><h1>Shelf</h1>${gear}</div>`}
+        : `<div class="topbar static"><h1>Shelf</h1>${gear}</div>`}
       ${rail("In progress", doing, { tag: true, prog: true, more: "doing" })}
       ${rail("Scheduled", sched.slice(hero && sched[0] === hero ? 1 : 0), { sched: true, tag: true })}
       ${listsRail()}
