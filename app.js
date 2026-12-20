@@ -358,6 +358,10 @@
     return r.length ? `<div class="wrap" style="padding-top:8px"><div class="shelf-h" style="padding:0;margin-bottom:10px"><h3>Recent</h3><button data-act="clearrecent">Clear</button></div><div class="recent">${r.map(x => `<button data-recent="${esc(x)}">${esc(x)}</button>`).join("")}</div></div>`
       : `<div class="hint"><h2>Find anything</h2><p>Films, series and books, or paste a YouTube or article link. Tap + to add, or tap a title to see its details.</p></div>`; };
   $("sres").innerHTML = searchHint();
+  const syncQx = () => { $("qx").hidden = !$("q").value; };
+  $("qx").addEventListener("pointerdown", e => e.preventDefault()); // keep the keyboard open
+  $("qx").addEventListener("click", () => { clearTimeout(stimer); $("q").value = ""; syncQx(); lastQ = ""; found = []; $("sres").innerHTML = searchHint(); $("q").focus(); });
+  $("q").addEventListener("input", syncQx);
   $("q").addEventListener("input", e => { clearTimeout(stimer); const v = e.target.value; stimer = setTimeout(() => runSearch(v), isUrl(v) ? 50 : 380); });
   $("sform").addEventListener("submit", e => { e.preventDefault(); clearTimeout(stimer); runSearch($("q").value); $("q").blur(); });
   $("spills").addEventListener("click", e => { const b = e.target.closest("[data-sk]"); if (!b) return; skind = b.dataset.sk; drawSPills(); runSearch($("q").value); });
@@ -375,7 +379,7 @@
     const emptyMsg = { want: ["Nothing saved yet", "Titles you mark Want to show up here."], doing: ["Nothing in progress", "Start something and it shows up here, with where you're up to."], done: ["Nothing finished yet", "Log something as finished and it lands here."], all: ["Your library is empty", "Find a film, series or book to get started."] }[lstatus];
     $("p-library").innerHTML = `
       <div class="ph-head"><h1>Library</h1>
-        <div class="lsearch">${IC.search}<input id="lq" type="search" value="${esc(lq)}" placeholder="Search your library" autocomplete="off" autocapitalize="off"></div>
+        <div class="lsearch">${IC.search}<input id="lq" type="search" value="${esc(lq)}" placeholder="Search your library" autocomplete="off" autocapitalize="off"><button type="button" class="clr" id="lqx" aria-label="Clear search" ${lq ? "" : "hidden"}><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 9 6 6M15 9l-6 6"/></svg></button></div>
         <div class="seg">${[["want", "Want to"], ["doing", "In progress"], ["done", "Finished"], ["all", "All"]].map(([k, l]) => `<button aria-pressed="${lstatus === k}" data-ls="${k}">${l}</button>`).join("")}</div>
         <div class="pills">${[["excited", IC.spark + " Excited"], ["fav", IC.heart + " Favourites"]].map(([k, l]) => `<button class="pill flagp" aria-pressed="${lflag === k}" data-lf="${k}">${l}</button>`).join("")}${LT.map(([k, l]) => `<button class="pill" aria-pressed="${ltype === k}" data-lt="${k}">${l}</button>`).join("")}</div>
       </div>
@@ -391,8 +395,12 @@
   // Library search: filter as you type without losing the cursor.
   let lqt;
   $("p-library").addEventListener("input", e => {
-    if (e.target.id !== "lq") return; lq = e.target.value; clearTimeout(lqt);
+    if (e.target.id !== "lq") return; lq = e.target.value; clearTimeout(lqt); $("lqx").hidden = !lq;
     lqt = setTimeout(() => { const pos = e.target.selectionStart; renderLibrary(); const el = $("lq"); el.focus({ preventScroll: true }); try { el.setSelectionRange(pos, pos); } catch {} }, 120);
+  });
+  $("p-library").addEventListener("pointerdown", e => { if (e.target.closest("#lqx")) e.preventDefault(); });
+  $("p-library").addEventListener("click", e => {
+    if (!e.target.closest("#lqx")) return; clearTimeout(lqt); lq = ""; renderLibrary(); $("lq").focus({ preventScroll: true });
   });
   function emptyState(title, text, btn = "") { return `<div class="empty"><h2>${esc(title)}</h2><p>${esc(text)}</p>${btn}</div>`; }
 
@@ -729,7 +737,7 @@
   document.addEventListener("click", e => {
     const qb = e.target.closest("[data-quick]");
     if (qb && !sheet.contains(qb)) { const id = qb.dataset.quick; const it = items.find(i => i.id === id) || found.find(i => i.id === id); if (it) quickAdd(it); return; }
-    const rc = e.target.closest("[data-recent]"); if (rc) { $("q").value = rc.dataset.recent; runSearch(rc.dataset.recent); return; }
+    const rc = e.target.closest("[data-recent]"); if (rc) { $("q").value = rc.dataset.recent; syncQx(); runSearch(rc.dataset.recent); return; }
     const o = e.target.closest("[data-open]");
     if (o && !sheet.contains(o)) {
       const id = o.dataset.open;
@@ -754,7 +762,7 @@
   // Shortcut / share support: open the app with ?add=<link or title>
   const p = new URLSearchParams(location.search).get("add");
   drawTarget();
-  if (p) { history.replaceState(null, "", location.pathname); go("search"); $("q").value = p; runSearch(p); }
+  if (p) { history.replaceState(null, "", location.pathname); go("search"); $("q").value = p; syncQx(); runSearch(p); }
   else render();
 
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

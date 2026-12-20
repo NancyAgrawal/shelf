@@ -245,3 +245,14 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{outline:0}
 .flagp[aria-pressed=true]{background:var(--acc)!important;color:#fff!important}
 .lsearch{display:flex;align-items:center;gap:8px;background:var(--bg3);border-radius:12px;padding:0 12px;margin-bottom:10px;color:var(--mute)}
 .lsearch input{background:none;padding:11px 0;border:0}
+
+/* clear (x) buttons in search fields */
+.sbox{position:relative}
+.sbox input{padding-right:48px}
+input[type=search]::-webkit-search-cancel-button,input[type=search]::-webkit-search-decoration{-webkit-appearance:none;appearance:none;display:none}
+.clr{display:grid;place-items:center;width:44px;height:44px;flex:none;color:var(--mute)}
+.clr[hidden]{display:none}
+.clr svg{width:20px;height:20px;fill:#ffffff2e;stroke:var(--ink);stroke-width:1.8;stroke-linecap:round}
+.clr circle{stroke:none}
+.sbox .clr{position:absolute;right:2px;top:50%;transform:translateY(-50%)}
+.lsearch{padding-right:0}
