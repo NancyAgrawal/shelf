@@ -1,251 +1,561 @@
-// Shelf: a personal read & watch tracker. Data stays in this browser (localStorage).
+// Shelf: a personal read & watch tracker.
+// Items live in localStorage ("shelf.v1"); diary photos live in IndexedDB.
 (() => {
   const KEY = "shelf.v1", TOK = "shelf.tmdb", RELAY = "shelf.relay";
-  const relay = () => (localStorage.getItem(RELAY) || "").trim().replace(/\/+$/, "");
   const TYPES = { movie: "Film", series: "Series", book: "Book", youtube: "YouTube", article: "Article" };
+  const VERB = { movie: "Watch", series: "Watch", youtube: "Watch", book: "Read", article: "Read" };
+  const SEEN = { movie: "Watched", series: "Watched", youtube: "Watched", book: "Read", article: "Read" };
+  const MOODS = ["Cosy", "Moved", "Thrilled", "Inspired", "Laughed", "Thoughtful", "Scared", "Meh"];
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const safeUrl = u => /^https:\/\//.test(u || "") ? u : "";
+  const relay = () => (localStorage.getItem(RELAY) || "").trim().replace(/\/+$/, "");
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const pad = n => String(n).padStart(2, "0");
+  const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const parseYmd = s => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d, 12); };
+  const fmtDay = t => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  const fmtWhen = t => { const d = new Date(t), now = new Date(), tm = new Date(now); tm.setDate(tm.getDate() + 1);
+    const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    if (ymd(d) === ymd(now)) return "Today " + time; if (ymd(d) === ymd(tm)) return "Tomorrow " + time;
+    return d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) + " " + time; };
 
-  let items = load();
-  let view = "todo", filter = "all", rtab = "screen", lastQuery = "";
-
+  // ---------- data ----------
+  let items = migrate(load());
   function load() { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; } }
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(items)); } catch { alertMsg("Couldn't save on this device."); } }
-  function alertMsg(t) { $("grid").insertAdjacentHTML("afterbegin", `<p class="empty">${esc(t)}</p>`); }
+  function migrate(list) {
+    return list.map(i => {
+      if (i.status) return i;
+      const n = { ...i, status: i.done ? "done" : "want", collections: i.list ? [i.list] : [], logs: [] };
+      if (i.done) n.logs.push({ id: uid(), date: i.doneAt || i.added || Date.now(), rating: i.rating || 0 });
+      delete n.done; delete n.doneAt; delete n.rating; delete n.list;
+      return n;
+    });
+  }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(items)); } catch { toast("Couldn't save on this device"); } }
+  save();
   try { navigator.storage?.persist?.(); } catch {}
+  const lastLog = it => (it.logs || []).reduce((a, l) => !a || l.date > a.date ? l : a, null);
+  const collections = () => [...new Set(items.flatMap(i => i.collections || []))].sort((a, b) => a.localeCompare(b));
+  const find = it => items.find(x => (it.src && x.src === it.src) || (it.link && x.link === it.link) || x.id === it.id);
 
-  // ---------- rendering ----------
-  function lists() { return [...new Set(items.map(i => i.list).filter(Boolean))].sort(); }
-
-  function drawViews() {
-    const n = k => items.filter(i => k === "all" || (k === "done") === !!i.done).length;
-    $("views").innerHTML = [["todo", "Up next"], ["done", "Done"], ["all", "All"]]
-      .map(([k, l]) => `<button aria-pressed="${view === k}" data-v="${k}">${l} ${n(k)}</button>`).join("");
+  // photos (IndexedDB)
+  let dbp;
+  function idb() {
+    return dbp ||= new Promise((res, rej) => { const r = indexedDB.open("shelf", 1); r.onupgradeneeded = () => r.result.createObjectStore("photos"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
   }
-
-  function drawFilters() {
-    const f = [["all", "Everything"], ...Object.entries(TYPES), ...lists().map(l => ["list:" + l, "☰ " + l])];
-    $("filters").innerHTML = f.map(([k, l]) => `<button aria-pressed="${filter === k}" data-f="${esc(k)}">${esc(l)}</button>`).join("");
+  async function putPhoto(id, blob) { const d = await idb(); return new Promise((res, rej) => { const t = d.transaction("photos", "readwrite"); t.objectStore("photos").put(blob, id); t.oncomplete = res; t.onerror = () => rej(t.error); }); }
+  async function getPhoto(id) { const d = await idb(); return new Promise(res => { const r = d.transaction("photos").objectStore("photos").get(id); r.onsuccess = () => res(r.result || null); r.onerror = () => res(null); }); }
+  async function delPhoto(id) { try { const d = await idb(); d.transaction("photos", "readwrite").objectStore("photos").delete(id); } catch {} }
+  async function shrink(file) {
+    const img = await createImageBitmap(file); const s = Math.min(1, 1400 / Math.max(img.width, img.height));
+    const c = document.createElement("canvas"); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    return new Promise(r => c.toBlob(r, "image/jpeg", .82));
   }
+  const photoUrls = {};
+  async function photoUrl(id) { if (photoUrls[id]) return photoUrls[id]; const b = await getPhoto(id); return b ? (photoUrls[id] = URL.createObjectURL(b)) : ""; }
 
-  // Posters load straight from TMDB's image server (fast even on Jio) at a size that fits;
-  // if that fails, the image retries once through the relay, then falls back to a title card.
-  function cover(it, cls = "poster", big = false) {
-    let src = safeUrl(it.img);
-    if (!src) return `<div class="ph">${esc(it.title)}</div>`;
-    let alt = "";
-    if (src.startsWith("https://image.tmdb.org/t/p/")) {
-      src = src.replace(/\/t\/p\/w\d+\//, big ? "/t/p/w342/" : "/t/p/w185/");
-      if (relay()) alt = relay() + "/img/" + src.slice(27);
-    } else if (src.startsWith("https://covers.openlibrary.org/")) {
-      src = src.replace(/-[SML]\.jpg$/, big ? "-L.jpg" : "-M.jpg");
-    } else if (src.startsWith("https://i.ytimg.com/")) {
-      src = src.replace(/\/(hq|mq|sd|maxres)?default\.jpg$/, big ? "/hqdefault.jpg" : "/mqdefault.jpg");
-    }
-    return `<img class="${cls}" src="${esc(src)}" data-alt="${esc(alt)}" data-t="${esc(esc(it.title))}" alt="" loading="lazy" decoding="async" onerror="imgFail(this)">`;
+  // ---------- network ----------
+  async function getJSON(url, opts = {}) { const r = await fetch(url, { ...opts, signal: AbortSignal.timeout?.(12000) }); if (!r.ok) throw new Error(String(r.status)); return r.json(); }
+  function tmdb(path) {
+    const r = relay(), tok = localStorage.getItem(TOK);
+    if (r) return getJSON(r + path);
+    if (tok) return getJSON("https://api.themoviedb.org" + path, { headers: { Authorization: "Bearer " + tok.trim(), accept: "application/json" } });
+    return Promise.reject(new Error("nokey"));
   }
-  window.imgFail = el => {
-    if (el.dataset.alt) { const a = el.dataset.alt; el.dataset.alt = ""; el.src = a; return; }
-    el.outerHTML = '<div class="ph">' + el.dataset.t + "</div>";
-  };
-
-  function drawGrid() {
-    let v = items.filter(i => view === "all" || (view === "done") === !!i.done);
-    if (filter.startsWith("list:")) v = v.filter(i => i.list === filter.slice(5));
-    else if (filter !== "all") v = v.filter(i => i.type === filter);
-    v.sort((a, b) => view === "done" ? (b.doneAt || 0) - (a.doneAt || 0) : (b.added || 0) - (a.added || 0));
-    $("grid").innerHTML = v.length ? v.map(it => `
-      <button class="card ${it.done ? "done" : ""}" data-id="${esc(it.id)}">
-        ${cover(it)}
-        <div class="ct">${esc(it.title)}</div>
-        <div class="cm"><span class="badge">${esc(TYPES[it.type] || "")}</span> ${esc(it.year || "")}${it.done && it.rating ? " · " + "★".repeat(it.rating) : ""}</div>
-      </button>`).join("")
-      : `<p class="empty">${view === "done" ? "Nothing finished yet. Open something and mark it done." : "Nothing here yet. Search above, or paste a YouTube or article link."}</p>`;
-  }
-
-  function draw() { drawViews(); drawFilters(); drawGrid(); }
-
-  // ---------- search & add ----------
   const isUrl = s => /^https?:\/\//i.test(s.trim());
   const ytId = u => (u.match(/(?:youtu\.be\/|v=|shorts\/|embed\/|live\/)([\w-]{11})/) || [])[1];
-
-  async function getJSON(url, opts) { const r = await fetch(url, opts); if (!r.ok) throw new Error(r.status); return r.json(); }
 
   async function fromLink(url) {
     const id = ytId(url);
     if (id) {
       let title = "YouTube video", by = "";
       try { const d = await getJSON("https://noembed.com/embed?url=" + encodeURIComponent("https://www.youtube.com/watch?v=" + id)); title = d.title || title; by = d.author_name || ""; } catch {}
-      return { type: "youtube", title, by, img: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`, link: "https://www.youtube.com/watch?v=" + id };
+      return { type: "youtube", title, by, img: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`, link: "https://www.youtube.com/watch?v=" + id, src: "yt:" + id };
     }
     let d = {};
     try { d = (await getJSON("https://api.microlink.io/?url=" + encodeURIComponent(url))).data || {}; } catch {}
     return { type: "article", title: d.title || new URL(url).hostname, by: d.author || d.publisher || "", img: d.image?.url || "", overview: d.description || "", link: url };
   }
-
-  async function searchScreen(q) {
-    const tok = localStorage.getItem(TOK), r = relay(), path = "/3/search/multi?include_adult=false&query=" + encodeURIComponent(q);
-    if (!tok && !r) return { note: "Add your relay address or TMDB token in Settings (⚙) to search films and series." };
-    const d = r ? await getJSON(r + path)
-      : await getJSON("https://api.themoviedb.org" + path, { headers: { Authorization: "Bearer " + tok.trim(), accept: "application/json" } });
-    return {
-      rows: (d.results || []).filter(r => r.media_type === "movie" || r.media_type === "tv").slice(0, 12).map(r => ({
-        type: r.media_type === "tv" ? "series" : "movie",
-        title: r.title || r.name, year: (r.release_date || r.first_air_date || "").slice(0, 4),
-        img: r.poster_path ? "https://image.tmdb.org/t/p/w342" + r.poster_path : "",
-        overview: r.overview || "", link: `https://www.themoviedb.org/${r.media_type}/${r.id}`, src: "tmdb:" + r.media_type + ":" + r.id
-      }))
-    };
+  const tmdbRow = r => ({
+    type: r.media_type === "tv" ? "series" : "movie", title: r.title || r.name,
+    year: (r.release_date || r.first_air_date || "").slice(0, 4),
+    img: r.poster_path ? "https://image.tmdb.org/t/p/w342" + r.poster_path : "",
+    backdrop: r.backdrop_path ? "https://image.tmdb.org/t/p/w780" + r.backdrop_path : "",
+    overview: r.overview || "", link: `https://www.themoviedb.org/${r.media_type}/${r.id}`, src: "tmdb:" + r.media_type + ":" + r.id
+  });
+  async function searchScreen(q, kind) {
+    const d = await tmdb("/3/search/multi?include_adult=false&query=" + encodeURIComponent(q));
+    return (d.results || []).filter(r => r.media_type === "movie" || r.media_type === "tv")
+      .map(tmdbRow).filter(r => !kind || r.type === kind).slice(0, 18);
   }
-
   async function searchBooks(q) {
-    const d = await getJSON("https://openlibrary.org/search.json?limit=12&fields=key,title,author_name,first_publish_year,cover_i,number_of_pages_median&q=" + encodeURIComponent(q));
-    return {
-      rows: (d.docs || []).map(b => ({
-        type: "book", title: b.title, by: (b.author_name || []).slice(0, 2).join(", "), year: String(b.first_publish_year || ""),
-        img: b.cover_i ? `https://covers.openlibrary.org/b/id/${b.cover_i}-M.jpg` : "",
-        pages: b.number_of_pages_median || "", link: "https://openlibrary.org" + b.key, src: "ol:" + b.key
-      }))
-    };
+    const d = await getJSON("https://openlibrary.org/search.json?limit=18&fields=key,title,author_name,first_publish_year,cover_i,number_of_pages_median&q=" + encodeURIComponent(q));
+    return (d.docs || []).map(b => ({
+      type: "book", title: b.title, by: (b.author_name || []).slice(0, 2).join(", "), year: String(b.first_publish_year || ""),
+      img: b.cover_i ? `https://covers.openlibrary.org/b/id/${b.cover_i}-L.jpg` : "",
+      meta: { pages: b.number_of_pages_median || "" }, link: "https://openlibrary.org" + b.key, src: "ol:" + b.key
+    }));
+  }
+  // Extra details, fetched once when a detail page opens.
+  async function enrich(it) {
+    if (it.enriched) return false;
+    try {
+      if (it.src?.startsWith("tmdb:")) {
+        const [, mt, id] = it.src.split(":");
+        const d = await tmdb(`/3/${mt}/${id}?append_to_response=credits`);
+        it.meta = { ...(it.meta || {}), genres: (d.genres || []).map(g => g.name), runtime: d.runtime || (d.episode_run_time || [])[0] || 0,
+          seasons: d.number_of_seasons || 0, tagline: d.tagline || "",
+          by: mt === "movie" ? (d.credits?.crew || []).filter(c => c.job === "Director").map(c => c.name).slice(0, 2).join(", ") : (d.created_by || []).map(c => c.name).slice(0, 2).join(", "),
+          cast: (d.credits?.cast || []).slice(0, 6).map(c => c.name) };
+        if (it.meta.by) it.by = it.meta.by;
+        if (!it.backdrop && d.backdrop_path) it.backdrop = "https://image.tmdb.org/t/p/w780" + d.backdrop_path;
+        if (!it.overview && d.overview) it.overview = d.overview;
+      } else if (it.src?.startsWith("ol:")) {
+        const d = await getJSON("https://openlibrary.org" + it.src.slice(3) + ".json");
+        const desc = typeof d.description === "string" ? d.description : d.description?.value || "";
+        it.overview = it.overview || desc.split(/\n\s*\n|-{4,}/)[0].trim();
+        it.meta = { ...(it.meta || {}), genres: (d.subjects || []).filter(s => s.length < 24).slice(0, 5) };
+      }
+      it.enriched = true; return true;
+    } catch { return false; }
   }
 
-  let found = [];
-  async function runSearch(q) {
-    q = q.trim(); lastQuery = q;
-    const box = $("results");
-    if (!q) { box.hidden = true; return; }
-    box.hidden = false;
-    if (isUrl(q)) {
-      box.innerHTML = `<p class="m">Reading the link…</p>`;
-      const it = await fromLink(q).catch(() => ({ type: "article", title: q, link: q }));
-      found = [it];
-      box.innerHTML = `<h3>From your link</h3><div class="grid">${resultCard(it, 0)}</div><div class="row"><button type="button" id="rclose">Close</button></div>`;
+  // ---------- images ----------
+  function imgSrc(url, size) {
+    let src = safeUrl(url); if (!src) return ["", ""];
+    let alt = "";
+    if (src.startsWith("https://image.tmdb.org/t/p/")) {
+      src = src.replace(/\/t\/p\/(w\d+|original)\//, `/t/p/${size}/`);
+      if (relay()) alt = relay() + "/img/" + src.slice(27);
+    } else if (src.startsWith("https://covers.openlibrary.org/")) src = src.replace(/-[SML]\.jpg$/, size === "w185" ? "-M.jpg" : "-L.jpg");
+    else if (src.startsWith("https://i.ytimg.com/")) src = src.replace(/\/(hq|mq|sd|maxres)?default\.jpg$/, size === "w185" ? "/mqdefault.jpg" : "/hqdefault.jpg");
+    return [src, alt];
+  }
+  function art(it, { size = "w185", cls = "", tag = false, when = "" } = {}) {
+    const [src, alt] = imgSrc(it.img, size);
+    return `<div class="art ${cls}">
+      <div class="fb">${esc(it.title)}</div>
+      ${src ? `<img src="${esc(src)}" data-alt="${esc(alt)}" alt="" loading="lazy" decoding="async" onload="this.classList.add('in')" onerror="imgFail(this)">` : ""}
+      ${tag ? `<span class="tag">${esc(TYPES[it.type] || "")}</span>` : ""}
+      ${when ? `<span class="when">${esc(when)}</span>` : ""}
+    </div>`;
+  }
+  window.imgFail = el => { if (el.dataset.alt) { const a = el.dataset.alt; el.dataset.alt = ""; el.src = a; } else el.remove(); };
+  function bgImg(el, url, blur) {
+    const [src, alt] = imgSrc(url, "w780"); if (!src) return;
+    const im = new Image(); im.decoding = "async";
+    im.onload = () => { el.style.backgroundImage = `url("${im.src}")`; el.classList.toggle("blur", !!blur); requestAnimationFrame(() => el.classList.add("in")); };
+    im.onerror = () => { if (alt && im.src !== alt) im.src = alt; };
+    im.src = src;
+  }
+  const backdropOf = it => it.backdrop ? [it.backdrop, false] : it.img ? [it.img, true] : ["", false];
+
+  // ---------- tiles ----------
+  function tile(it, opts = {}) {
+    const l = lastLog(it);
+    const sub = opts.sub ?? (it.status === "done" && l ? `${fmtDay(l.date)}${l.rating ? ` · <span class="stars">${"★".repeat(l.rating)}</span>` : ""}` : esc([it.year, it.by].filter(Boolean).join(" · ")));
+    return `<button class="tile" data-open="${esc(it.id)}">${art(it, { tag: opts.tag, when: opts.when, cls: opts.wide ? "wide" : "" })}<div class="t">${esc(it.title)}</div><div class="s">${sub}</div></button>`;
+  }
+
+  // ---------- tabs ----------
+  let tab = "home";
+  function go(t) {
+    tab = t;
+    for (const b of $("tabs").children) b.dataset.tab === t ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
+    for (const p of document.querySelectorAll(".page")) p.hidden = p.id !== "p-" + t;
+    render(); window.scrollTo(0, 0);
+    if (t === "search") setTimeout(() => !$("q").value && $("q").focus(), 250);
+  }
+  $("tabs").addEventListener("click", e => { const b = e.target.closest("[data-tab]"); if (b) b.dataset.tab === tab ? window.scrollTo({ top: 0, behavior: "smooth" }) : go(b.dataset.tab); });
+  function render() { ({ home: renderHome, search: () => {}, library: renderLibrary, stats: renderStats })[tab](); }
+
+  // ---------- home ----------
+  const gear = `<button class="iconbtn" data-act="settings" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg></button>`;
+  function renderHome() {
+    const want = items.filter(i => i.status === "want");
+    const now = Date.now();
+    const sched = want.filter(i => i.scheduled && i.scheduled > now - 3 * 3600e3).sort((a, b) => a.scheduled - b.scheduled);
+    const hero = sched[0] || want.slice().sort((a, b) => b.added - a.added)[0];
+    const done = items.filter(i => i.status === "done" && lastLog(i)).sort((a, b) => lastLog(b).date - lastLog(a).date);
+    const byType = t => want.filter(i => i.type === t).sort((a, b) => b.added - a.added);
+    const rail = (title, list, opts = {}) => list.length ? `<div class="shelf"><div class="shelf-h"><h3>${title}</h3>${opts.more ? `<button data-more="${opts.more}">See all</button>` : ""}</div><div class="rail ${opts.wide ? "wide" : ""}">${list.slice(0, 20).map(i => tile(i, { ...opts, when: opts.sched ? fmtWhen(i.scheduled) : "" })).join("")}</div></div>` : "";
+    if (!items.length) {
+      $("p-home").innerHTML = `<div class="topbar"><h1>Shelf</h1>${gear}</div><div class="empty" style="padding-top:28vh"><h2>Your shelf is empty</h2><p>Find a film, series or book, or paste a YouTube or article link.</p><button class="btn pri" data-act="find">Find something</button></div>`;
       return;
     }
-    box.innerHTML = `<div class="rtabs"><button type="button" data-r="screen" aria-pressed="${rtab === "screen"}">Films & series</button><button type="button" data-r="book" aria-pressed="${rtab === "book"}">Books</button><button type="button" id="rclose">Close</button></div><div class="grid" id="rgrid"><p class="empty">Searching…</p></div>`;
-    try {
-      const res = rtab === "book" ? await searchBooks(q) : await searchScreen(q);
-      if (q !== lastQuery) return;
-      found = res.rows || [];
-      $("rgrid").innerHTML = res.note ? `<p class="empty">${esc(res.note)}</p>` :
-        found.length ? found.map(resultCard).join("") : `<p class="empty">No results. Try the other tab.</p>`;
-    } catch (e) {
-      $("rgrid").innerHTML = `<p class="empty">${String(e.message) === "401" ? "TMDB token didn't work. Check it in Settings." : "Search failed. Check your connection."}</p>`;
+    const [bd, blur] = hero ? backdropOf(hero) : ["", false];
+    $("p-home").innerHTML = `
+      ${hero ? `<div class="hero"><div class="bd" id="hbd"></div><div class="topbar"><h1>Shelf</h1>${gear}</div>
+        <div class="hero-in"><button data-open="${esc(hero.id)}" class="pst" style="width:108px;flex:none">${art(hero, { size: "w342" })}</button>
+          <div class="hero-tx"><div class="eyebrow">${hero.scheduled && hero.scheduled > now - 3 * 3600e3 ? esc(fmtWhen(hero.scheduled)) : "Up next"}</div><h2>${esc(hero.title)}</h2>
+          <div class="meta">${esc([TYPES[hero.type], hero.year, hero.by].filter(Boolean).join(" · "))}</div>
+          <div class="row"><button class="btn pri" data-open="${esc(hero.id)}">Details</button><button class="btn ghost" data-seen="${esc(hero.id)}">${SEEN[hero.type]} today</button></div></div></div></div>`
+        : `<div class="topbar" style="position:static;padding:0 0 10px"><h1>Shelf</h1>${gear}</div>`}
+      ${rail("Scheduled", sched.slice(hero && sched[0] === hero ? 1 : 0), { sched: true, tag: true })}
+      ${rail("Films", byType("movie"), { more: "movie" })}
+      ${rail("Series", byType("series"), { more: "series" })}
+      ${rail("Books", byType("book"), { more: "book" })}
+      ${rail("YouTube", byType("youtube"), { more: "youtube", wide: true })}
+      ${rail("Articles", byType("article"), { more: "article", wide: true })}
+      ${rail("Recently finished", done.slice(0, 12), { tag: true })}
+      ${!want.length ? `<div class="empty"><p>Everything's finished. Find something new.</p><button class="btn pri" data-act="find">Find something</button></div>` : ""}`;
+    if (bd) bgImg($("hbd"), bd, blur);
+  }
+
+  // ---------- search ----------
+  let skind = "all", lastQ = "", found = [], stimer;
+  const SK = [["all", "All"], ["movie", "Films"], ["series", "Series"], ["book", "Books"]];
+  function drawSPills() { $("spills").innerHTML = SK.map(([k, l]) => `<button class="pill" aria-pressed="${skind === k}" data-sk="${k}">${l}</button>`).join(""); }
+  drawSPills();
+  function skeleton(n = 9) { return `<div class="grid">${Array.from({ length: n }, () => `<div><div class="art skel"></div><div class="skel" style="height:12px;border-radius:6px;margin-top:8px;width:80%"></div></div>`).join("")}</div>`; }
+  async function runSearch(q) {
+    q = q.trim(); lastQ = q;
+    const box = $("sres");
+    if (!q) { box.innerHTML = searchHint(); return; }
+    box.innerHTML = skeleton(isUrl(q) ? 1 : 9);
+    let rows = [], note = "";
+    if (isUrl(q)) rows = [await fromLink(q).catch(() => ({ type: "article", title: q, link: q }))];
+    else {
+      const jobs = [];
+      if (skind !== "book") jobs.push(searchScreen(q, skind === "all" ? "" : skind).catch(e => { note = e.message === "nokey" ? "Add your relay address in Settings to search films and series." : "Film and series search didn't respond."; return []; }));
+      if (skind === "all" || skind === "book") jobs.push(searchBooks(q).catch(() => []));
+      const res = await Promise.all(jobs);
+      if (skind === "all" && res.length === 2) { const [a, b] = res; for (let i = 0; i < Math.max(a.length, b.length); i++) { if (a[i]) rows.push(a[i]); if (b[i] && i < 8) rows.push(b[i]); } }
+      else rows = res.flat();
     }
+    if (q !== lastQ) return;
+    found = rows.map(r => { const have = find(r); return have || { ...r, id: "tmp-" + uid() }; });
+    box.innerHTML = (note ? `<p class="wrap mute small">${esc(note)}</p>` : "") + (found.length ? `<div class="grid">${found.map(r => tile(r, { tag: true, sub: esc([r.year, r.by].filter(Boolean).join(" · ")) + (find(r) ? ` · <span style="color:var(--acc2)">On shelf</span>` : "") })).join("")}</div>` : `<div class="empty">Nothing found. Try another spelling or pill.</div>`);
   }
+  const searchHint = () => `<div class="empty"><p>Search films, series and books.<br>Or paste a YouTube or article link.</p></div>`;
+  $("sres").innerHTML = searchHint();
+  $("q").addEventListener("input", e => { clearTimeout(stimer); const v = e.target.value; stimer = setTimeout(() => runSearch(v), isUrl(v) ? 50 : 380); });
+  $("sform").addEventListener("submit", e => { e.preventDefault(); clearTimeout(stimer); runSearch($("q").value); $("q").blur(); });
+  $("spills").addEventListener("click", e => { const b = e.target.closest("[data-sk]"); if (!b) return; skind = b.dataset.sk; drawSPills(); runSearch($("q").value); });
 
-  function resultCard(it, i) {
-    const have = items.some(x => (it.src && x.src === it.src) || (it.link && x.link === it.link));
-    return `<button type="button" class="card" data-add="${i}">${cover(it)}<div class="ct">${esc(it.title)}</div><div class="cm">${esc([TYPES[it.type], it.year].filter(Boolean).join(" · "))}${have ? " · on shelf" : ""}</div></button>`;
+  // ---------- library ----------
+  let lstatus = "want", ltype = "all", lcol = "";
+  function renderLibrary() {
+    const cols = collections();
+    if (lcol && !cols.includes(lcol)) lcol = "";
+    let v = items.filter(i => lstatus === "all" || i.status === lstatus);
+    if (ltype !== "all") v = v.filter(i => i.type === ltype);
+    if (lcol) v = v.filter(i => (i.collections || []).includes(lcol));
+    v.sort((a, b) => lstatus === "done" ? (lastLog(b)?.date || 0) - (lastLog(a)?.date || 0) : b.added - a.added);
+    const types = [["all", "All"], ...Object.entries(TYPES)];
+    $("p-library").innerHTML = `
+      <div class="ph-head"><h1>Library</h1>
+        <div class="seg">${[["want", "Want to"], ["done", "Finished"], ["all", "All"]].map(([k, l]) => `<button aria-pressed="${lstatus === k}" data-ls="${k}">${l}</button>`).join("")}</div>
+        <div class="pills">${types.map(([k, l]) => `<button class="pill" aria-pressed="${ltype === k}" data-lt="${k}">${l}</button>`).join("")}</div>
+        ${cols.length ? `<div class="pills">${cols.map(c => `<button class="pill col" aria-pressed="${lcol === c}" data-lc="${esc(c)}"># ${esc(c)}</button>`).join("")}</div>` : ""}
+      </div>
+      ${v.length ? `<div class="grid">${v.map(i => tile(i, { tag: ltype === "all" })).join("")}</div>` : `<div class="empty">${lstatus === "done" ? "Nothing finished here yet." : "Nothing here yet."}</div>`}`;
   }
-
-  function addItem(it) {
-    const dup = items.find(x => (it.src && x.src === it.src) || (it.link && x.link === it.link));
-    if (dup) { openSheet(dup.id); return; }
-    const n = { ...it, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), added: Date.now(), done: false, list: filter.startsWith("list:") ? filter.slice(5) : "" };
-    items.push(n); save();
-    $("q").value = ""; $("results").hidden = true;
-    if (view === "done") view = "todo";
-    draw(); openSheet(n.id);
-  }
-
-  // ---------- detail sheet ----------
-  function pad(n) { return String(n).padStart(2, "0"); }
-  function localStamp(d) { return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`; }
-  function defaultWhen() { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(20, 0, 0, 0); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T20:00`; }
-
-  function openSheet(id) {
-    const it = items.find(i => i.id === id); if (!it) return;
-    const dlg = $("sheet");
-    const verb = { movie: "Watch", series: "Watch", youtube: "Watch", book: "Read", article: "Read" }[it.type] || "Do";
-    dlg.innerHTML = `
-      <div class="sh">${cover(it, "poster", true)}<div>
-        <h2>${esc(it.title)}</h2>
-        <p class="m">${esc([TYPES[it.type], it.by, it.year, it.pages && it.pages + " pages"].filter(Boolean).join(" · "))}</p>
-        ${safeUrl(it.link) ? `<a href="${esc(it.link)}" target="_blank" rel="noopener">Open ↗</a>` : ""}
-      </div></div>
-      ${it.overview ? `<p class="ov">${esc(it.overview)}</p>` : ""}
-      <div class="row"><button type="button" class="primary" id="done">${it.done ? "Mark not done" : "Mark done"}</button></div>
-      ${it.done ? `<label>Your rating</label><div class="stars row" id="stars">${[1, 2, 3, 4, 5].map(n => `<button type="button" data-s="${n}" class="${(it.rating || 0) >= n ? "on" : ""}" aria-label="${n} stars">★</button>`).join("")}</div>
-        <p class="m">Finished ${new Date(it.doneAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}</p>` : ""}
-      <label for="lst">List</label>
-      <input id="lst" list="lsts" value="${esc(it.list || "")}" placeholder="e.g. Weekend, Gym podcasts, With friends">
-      <datalist id="lsts">${lists().map(l => `<option value="${esc(l)}">`).join("")}</datalist>
-      <label for="note">Notes</label>
-      <textarea id="note" rows="2" placeholder="Why you saved it, who recommended it">${esc(it.note || "")}</textarea>
-      ${it.done ? "" : `<h3>Schedule it</h3>
-      <div class="row"><input id="when" type="datetime-local" value="${defaultWhen()}" style="flex:2;min-width:180px">
-      <select id="dur" style="flex:1;min-width:110px"><option value="30">30 min</option><option value="60" selected>1 hour</option><option value="120">2 hours</option></select></div>
-      <div class="row"><button type="button" id="cal">Add to Google Calendar</button></div>`}
-      <div class="row end"><button type="button" id="del">Remove</button><button type="button" class="primary" id="close">Close</button></div>`;
-    const commit = () => { it.list = $("lst").value.trim(); it.note = $("note").value; save(); draw(); };
-    dlg.onclick = e => {
-      const b = e.target.closest("button"); if (!b) { if (e.target === dlg) { commit(); dlg.close(); } return; }
-      if (b.id === "done") { it.done = !it.done; it.doneAt = it.done ? Date.now() : null; commit(); openSheet(id); }
-      else if (b.dataset.s) { it.rating = +b.dataset.s; commit(); openSheet(id); }
-      else if (b.id === "cal") {
-        const s = new Date($("when").value); if (isNaN(s)) return;
-        const e2 = new Date(s.getTime() + (+$("dur").value) * 60000);
-        const u = "https://calendar.google.com/calendar/render?action=TEMPLATE&text=" + encodeURIComponent(verb + ": " + it.title) +
-          "&dates=" + localStamp(s) + "/" + localStamp(e2) + "&details=" + encodeURIComponent((it.link || "") + (it.note ? "\n" + it.note : ""));
-        it.scheduled = s.getTime(); commit();
-        window.open(u, "_blank");
-      }
-      else if (b.id === "del") { items = items.filter(x => x.id !== id); save(); draw(); dlg.close(); }
-      else if (b.id === "close") { commit(); dlg.close(); }
-    };
-    dlg.onclose = commit;
-    if (!dlg.open) dlg.showModal();
-  }
-
-  // ---------- settings / backup ----------
-  $("gear").onclick = () => { $("tok").value = localStorage.getItem(TOK) || ""; $("rly").value = localStorage.getItem(RELAY) || ""; $("smsg").textContent = ""; $("settings").showModal(); };
-  $("settings").addEventListener("close", () => {
-    const t = $("tok").value.trim(); t ? localStorage.setItem(TOK, t) : localStorage.removeItem(TOK);
-    let r = $("rly").value.trim(); if (r && !/^https:\/\//.test(r)) r = "https://" + r;
-    r ? localStorage.setItem(RELAY, r) : localStorage.removeItem(RELAY); draw();
+  $("p-library").addEventListener("click", e => {
+    const b = e.target.closest("[data-ls],[data-lt],[data-lc]"); if (!b) return;
+    if (b.dataset.ls) lstatus = b.dataset.ls; else if (b.dataset.lt) ltype = b.dataset.lt; else lcol = lcol === b.dataset.lc ? "" : b.dataset.lc;
+    renderLibrary();
   });
-  $("exp").onclick = async () => {
-    const blob = new Blob([JSON.stringify({ app: "shelf", v: 1, items }, null, 1)], { type: "application/json" });
-    const file = new File([blob], `shelf-backup-${new Date().toLocaleDateString("en-CA")}.json`, { type: "application/json" });
-    try {
-      if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: "Shelf backup" }); }
-      else { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); }
-      $("smsg").textContent = "Backup ready. Save it to Files or iCloud Drive.";
-    } catch { $("smsg").textContent = "Backup cancelled."; }
+
+  // ---------- stats ----------
+  let syear = new Date().getFullYear();
+  function renderStats() {
+    const logs = items.flatMap(i => (i.logs || []).map(l => ({ ...l, it: i })));
+    const now = new Date(), mStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const month = logs.filter(l => l.date >= mStart).sort((a, b) => b.date - a.date);
+    const years = [...new Set(logs.map(l => new Date(l.date).getFullYear()).concat(now.getFullYear()))].sort((a, b) => b - a);
+    const yl = logs.filter(l => new Date(l.date).getFullYear() === syear);
+    const per = Array(12).fill(0); yl.forEach(l => per[new Date(l.date).getMonth()]++);
+    const max = Math.max(1, ...per);
+    const cnt = t => yl.filter(l => l.it.type === t).length;
+    const mins = yl.reduce((s, l) => s + (l.it.type === "movie" ? (l.it.meta?.runtime || 0) : 0), 0);
+    const genres = {}; yl.forEach(l => (l.it.meta?.genres || []).forEach(g => genres[g] = (genres[g] || 0) + 1));
+    const topG = Object.entries(genres).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const top = yl.filter(l => l.rating >= 4).sort((a, b) => b.rating - a.rating || b.date - a.date);
+    const seenTop = new Set(); const topItems = top.filter(l => !seenTop.has(l.it.id) && seenTop.add(l.it.id)).slice(0, 10).map(l => l.it);
+    const moodC = {}; yl.forEach(l => l.mood && (moodC[l.mood] = (moodC[l.mood] || 0) + 1));
+    const topMood = Object.entries(moodC).sort((a, b) => b[1] - a[1])[0];
+    const M = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
+    $("p-stats").innerHTML = `
+      <div class="ph-head"><h1>Stats</h1></div>
+      <div class="shelf" style="margin-top:4px"><div class="shelf-h"><h3>${now.toLocaleDateString(undefined, { month: "long" })}</h3><span class="mute small">${month.length} finished</span></div>
+        ${month.length ? `<div class="rail">${month.map(l => tile(l.it, { tag: true, sub: fmtDay(l.date) + (l.rating ? ` · <span class="stars">${"★".repeat(l.rating)}</span>` : "") })).join("")}</div>` : `<p class="wrap mute">Nothing logged this month yet. When you finish something, tap "${SEEN.movie} today".</p>`}
+      </div>
+      <div class="shelf"><div class="shelf-h"><h3>Year in review</h3></div>
+        <div class="yr">${years.map(y => `<button class="pill" aria-pressed="${y === syear}" data-yr="${y}">${y}</button>`).join("")}</div>
+        <div class="wrap" style="margin-bottom:14px"><span class="big">${yl.length}</span> <span class="mute">${yl.length === 1 ? "thing" : "things"} finished in ${syear}</span></div>
+        <div class="bars">${per.map((n, i) => `<div><i class="${syear === now.getFullYear() && i === now.getMonth() ? "now" : n ? "on" : ""}" style="height:${Math.max(4, n / max * 100)}%"></i>${M[i]}</div>`).join("")}</div>
+        <div class="statgrid" style="margin-top:18px">
+          ${[["movie", "films"], ["series", "series"], ["book", "books"], ["youtube", "videos"], ["article", "articles"]].map(([t, l]) => `<div class="stat"><div class="n">${cnt(t)}</div><div class="l">${l}</div></div>`).join("")}
+          ${mins ? `<div class="stat"><div class="n">${Math.round(mins / 60)}</div><div class="l">hours of films</div></div>` : ""}
+          ${topMood ? `<div class="stat"><div class="n" style="font-size:30px;line-height:1.3">${esc(topMood[0])}</div><div class="l">most common mood</div></div>` : ""}
+        </div>
+        ${topG.length ? `<div class="wrap d-sec"><h3>Favourite genres</h3><div class="chips">${topG.map(([g, n]) => `<span class="chip">${esc(g)} · ${n}</span>`).join("")}</div></div>` : ""}
+      </div>
+      ${topItems.length ? `<div class="shelf"><div class="shelf-h"><h3>Loved this year</h3></div><div class="rail">${topItems.map(i => tile(i)).join("")}</div></div>` : ""}
+      <div style="height:20px"></div>`;
+  }
+  $("p-stats").addEventListener("click", e => { const b = e.target.closest("[data-yr]"); if (b) { syear = +b.dataset.yr; renderStats(); } });
+
+  // ---------- sheet ----------
+  const sheet = $("sheet"), sin = $("sheetIn"), scrim = $("scrim");
+  let current = null, sheetMode = "";
+  function openSheet(html, mode) {
+    sheetMode = mode; sin.innerHTML = html; sin.scrollTop = 0;
+    document.body.style.overflow = "hidden";
+    scrim.classList.add("on"); requestAnimationFrame(() => sheet.classList.add("on"));
+  }
+  function closeSheet() {
+    sheet.classList.remove("on"); scrim.classList.remove("on"); document.body.style.overflow = "";
+    current = null; sheetMode = ""; render();
+  }
+  scrim.onclick = closeSheet;
+  addEventListener("keydown", e => { if (e.key === "Escape" && sheet.classList.contains("on")) closeSheet(); });
+  // swipe down to close when scrolled to the top
+  let sy = null, dy = 0;
+  sheet.addEventListener("touchstart", e => { if (sin.scrollTop <= 0) { sy = e.touches[0].clientY; dy = 0; } }, { passive: true });
+  sheet.addEventListener("touchmove", e => { if (sy === null) return; dy = e.touches[0].clientY - sy; if (dy > 0) { sheet.classList.add("drag"); sheet.style.transform = `translateY(${dy}px)`; } }, { passive: true });
+  sheet.addEventListener("touchend", () => { if (sy === null) return; sheet.classList.remove("drag"); sheet.style.transform = ""; if (dy > 110) closeSheet(); sy = null; });
+
+  const closeBtn = `<div class="grab"></div><button class="iconbtn close" data-act="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>`;
+  const IC = {
+    plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>', check: '<svg viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></svg>',
+    cal: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>', ext: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg>'
   };
-  $("imp").onclick = () => $("impf").click();
-  $("impf").onchange = async e => {
-    const f = e.target.files[0]; if (!f) return;
+
+  function detail(it) {
+    current = it;
+    const onShelf = !!find(it) && !String(it.id).startsWith("tmp-");
+    const m = it.meta || {};
+    const facts = [TYPES[it.type], it.year, m.runtime && it.type === "movie" ? `${Math.floor(m.runtime / 60)}h ${m.runtime % 60}m` : "", m.seasons ? `${m.seasons} season${m.seasons > 1 ? "s" : ""}` : "", m.pages ? `${m.pages} pages` : ""].filter(Boolean);
+    const logs = (it.logs || []).slice().sort((a, b) => b.date - a.date);
+    const future = it.scheduled && it.scheduled > Date.now() - 3 * 3600e3;
+    return `${closeBtn}
+      <div class="d-hero"><div class="bd" id="dbd"></div></div>
+      <div class="d-top">${art(it, { size: "w342" })}<div><h2>${esc(it.title)}</h2><div class="d-meta">${esc(facts.join(" · "))}</div>${it.by ? `<div class="d-meta">${esc(it.by)}</div>` : ""}</div></div>
+      <div class="d-body">
+        <div class="row">
+          <button class="btn ${it.status === "want" && onShelf ? "on" : ""}" data-act="want">${it.status === "want" && onShelf ? IC.check + " Want to " + VERB[it.type].toLowerCase() : IC.plus + " Want to " + VERB[it.type].toLowerCase()}</button>
+          <button class="btn pri" data-act="seen">${IC.check} ${SEEN[it.type]} today</button>
+          <button class="btn" data-act="log">Log a date</button>
+        </div>
+        ${m.tagline ? `<p style="margin-top:18px;font:italic 400 20px/1.25 var(--serif);color:var(--ink)">${esc(m.tagline)}</p>` : ""}
+        ${it.overview ? `<p style="margin-top:14px">${esc(it.overview)}</p>` : `<p id="ovload" class="mute small" style="margin-top:14px">${it.enriched || !it.src ? "" : "Loading details…"}</p>`}
+        ${(m.genres || []).length ? `<div class="chips">${m.genres.map(g => `<span class="chip">${esc(g)}</span>`).join("")}</div>` : ""}
+        ${(m.cast || []).length ? `<p class="small mute" style="margin-top:12px">With ${esc(m.cast.join(", "))}</p>` : ""}
+        ${safeUrl(it.link) ? `<p style="margin-top:8px"><a href="${esc(it.link)}" target="_blank" rel="noopener">${it.type === "youtube" ? "Open in YouTube" : it.type === "article" ? "Open article" : "More info"} ↗</a></p>` : ""}
+
+        <div class="d-sec"><h3>Schedule</h3>
+          ${future ? `<p style="margin:0 0 10px">${IC.cal.replace("<svg", '<svg style="width:16px;height:16px;vertical-align:-3px;fill:none;stroke:currentColor;stroke-width:2"')} ${esc(fmtWhen(it.scheduled))} <button class="mute small" data-act="unsched" style="margin-left:8px;min-height:32px">Clear</button></p>` : ""}
+          <div class="row"><input id="when" type="datetime-local" value="${defaultWhen(it)}" style="flex:2;min-width:190px"><select id="dur" style="flex:1;min-width:110px">${[30, 60, 90, 120, 180].map(n => `<option value="${n}" ${n === defaultDur(it) ? "selected" : ""}>${n < 60 ? n + " min" : n / 60 + (n % 60 ? "" : "") + " h"}</option>`).join("")}</select></div>
+          <div class="row" style="margin-top:8px"><button class="btn" data-act="sched">${IC.cal} Save date</button><button class="btn ghost" data-act="gcal">Add to Google Calendar ${IC.ext}</button></div>
+        </div>
+
+        <div class="d-sec"><h3>Collections</h3>
+          <div class="tagin" id="tagbox">${(it.collections || []).map(c => `<span class="chip">${esc(c)} <button data-untag="${esc(c)}" aria-label="Remove ${esc(c)}">×</button></span>`).join("")}<input id="tagq" placeholder="Add a tag, like Weekend or With friends" enterkeyhint="done"></div>
+          <div class="chips sugg">${collections().filter(c => !(it.collections || []).includes(c)).map(c => `<button class="chip" data-tag="${esc(c)}">+ ${esc(c)}</button>`).join("")}</div>
+        </div>
+
+        <div class="d-sec"><h3>Diary</h3>
+          ${logs.length ? `<div id="logs">${logs.map(l => `<div class="log"><div class="dt"><b>${new Date(l.date).getDate()}</b>${new Date(l.date).toLocaleDateString(undefined, new Date(l.date).getFullYear() === new Date().getFullYear() ? { month: "short" } : { month: "short", year: "numeric" })}</div>
+            <div style="flex:1">${l.rating ? `<div class="stars">${"★".repeat(l.rating)}<span style="color:#3a3a42">${"★".repeat(5 - l.rating)}</span></div>` : ""}
+              ${l.review ? `<div>${esc(l.review)}</div>` : ""}<div class="small mute">${esc([l.mood, l.with && "with " + l.with].filter(Boolean).join(" · "))}</div>
+              <div class="row" style="margin-top:2px"><button class="x" data-editlog="${esc(l.id)}">Edit</button><button class="x" data-dellog="${esc(l.id)}">Delete</button></div></div>
+            ${l.photo ? `<img data-photo="${esc(l.photo)}" alt="">` : ""}</div>`).join("")}</div>` : `<p class="mute small">When you finish it, tap "${SEEN[it.type]} today" or log a date. Rating, review, mood, who with and a photo are all optional.</p>`}
+        </div>
+
+        <div class="d-sec"><h3>Notes</h3><textarea id="note" rows="2" placeholder="Who recommended it, why you saved it">${esc(it.note || "")}</textarea></div>
+        ${onShelf ? `<div class="row" style="margin-top:26px;justify-content:center"><button class="btn ghost" data-act="remove" style="color:#ff8b75">Remove from shelf</button></div>` : ""}
+      </div>`;
+  }
+  function defaultWhen(it) { const d = it.scheduled ? new Date(it.scheduled) : (() => { const x = new Date(); x.setDate(x.getDate() + (x.getHours() >= 19 ? 1 : 0)); x.setHours(20, 0, 0, 0); return x; })(); return `${ymd(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+  function defaultDur(it) { const r = it.meta?.runtime; if (it.type === "movie" && r) return r > 150 ? 180 : r > 105 ? 120 : 90; return it.type === "youtube" || it.type === "article" ? 30 : 60; }
+  function hydrate() {
+    const it = current; if (!it) return;
+    const [bd, blur] = backdropOf(it); if (bd) bgImg($("dbd"), bd, blur);
+    sin.querySelectorAll("[data-photo]").forEach(async im => { im.src = await photoUrl(im.dataset.photo); });
+  }
+  async function showDetail(it) {
+    openSheet(detail(it), "detail"); hydrate();
+    if (!it.enriched && it.src) { const id = it.id; if (await enrich(it)) { if (find(it) && !String(it.id).startsWith("tmp-")) save(); if (current && current.id === id && sheetMode === "detail") { const st = sin.scrollTop; sin.innerHTML = detail(it); sin.scrollTop = st; hydrate(); } } else { const o = $("ovload"); if (o) o.textContent = ""; } }
+  }
+  function refresh() { if (!current) return; const st = sin.scrollTop; sin.innerHTML = detail(current); sin.scrollTop = st; hydrate(); }
+  // Put a found item on the shelf (if not already) and return the stored copy.
+  function ensure(it) {
+    let s = find(it);
+    if (s && !String(s.id).startsWith("tmp-")) return s;
+    s = { ...it, id: uid(), added: Date.now(), status: "none", collections: [], logs: [] };
+    items.push(s); return s;
+  }
+  function commitNote() { if (!current) return; const n = $("note"); if (n && n.value !== (current.note || "")) { const s = ensure(current); s.note = n.value; current = s; save(); } }
+
+  // log editor
+  let draft = null;
+  function logForm(it, log) {
+    draft = { ...(log || { id: uid(), date: Date.now(), rating: 0 }), _new: !log, _photoBlob: null, _photoRemoved: false };
+    return `${closeBtn}<div class="d-body" style="padding-top:56px">
+      <h2 style="margin-bottom:4px">${esc(SEEN[it.type])}</h2><p class="mute" style="margin:0 0 6px">${esc(it.title)}</p>
+      <label class="lbl" for="ldate">Date</label><input id="ldate" type="date" value="${ymd(new Date(draft.date))}" max="${ymd(new Date())}">
+      <label class="lbl">Rating</label><div class="rate" id="rate">${[1, 2, 3, 4, 5].map(n => `<button data-rate="${n}" class="${draft.rating >= n ? "on" : ""}" aria-label="${n} star${n > 1 ? "s" : ""}">★</button>`).join("")}</div>
+      <label class="lbl" for="lrev">One-line review</label><input id="lrev" value="${esc(draft.review || "")}" placeholder="What stayed with you?">
+      <label class="lbl">Mood</label><div class="moods" id="moods">${MOODS.map(md => `<button class="pill" aria-pressed="${draft.mood === md}" data-mood="${md}">${md}</button>`).join("")}</div>
+      <label class="lbl" for="lwith">Who with</label><input id="lwith" value="${esc(draft.with || "")}" placeholder="Alone, or a friend's name">
+      <label class="lbl">Photo</label><div class="photo-in"><img id="lprev" alt="" ${draft.photo ? "" : "hidden"}><label class="btn" for="lphoto">${draft.photo ? "Change photo" : "Add photo"}</label><input id="lphoto" type="file" accept="image/*" hidden>${draft.photo ? `<button class="btn ghost" data-act="nophoto">Remove</button>` : ""}</div>
+      <div class="row" style="margin-top:28px"><button class="btn acc" data-act="savelog" style="flex:1">Save</button></div>
+      <p class="mute small" style="text-align:center">Everything except the date is optional.</p></div>`;
+  }
+  async function showLog(it, log) {
+    openSheet(logForm(it, log), "log");
+    if (draft.photo) $("lprev").src = await photoUrl(draft.photo);
+  }
+
+  // quick "seen today"
+  function seenToday(it) {
+    const s = ensure(it);
+    s.logs = s.logs || []; const log = { id: uid(), date: Date.now(), rating: 0 };
+    s.logs.push(log); s.status = "done"; if (s.scheduled) s.scheduled = null; save();
+    current = s; toast(`${SEEN[s.type]} today. Add a rating?`);
+    showLog(s, log);
+  }
+
+  sin.addEventListener("click", async e => {
+    const b = e.target.closest("button"); if (!b) return;
+    const it = current; const a = b.dataset.act;
+    if (a === "close") { if (sheetMode === "log" && it) { showDetail(it); return; } closeSheet(); return; }
+    if (a === "settings-save") return;
+    if (!it) return;
+    if (a === "want") { const s = ensure(it); s.status = s.status === "want" ? "none" : "want"; current = s; save(); toast(s.status === "want" ? "Added to your shelf" : "Removed from Want to"); refresh(); }
+    else if (a === "seen") seenToday(it);
+    else if (a === "log") { current = ensure(it); save(); showLog(current); }
+    else if (a === "sched" || a === "gcal") {
+      const t = new Date($("when").value); if (isNaN(t)) return toast("Pick a date and time");
+      const s = ensure(it); if (s.status === "none") s.status = "want"; s.scheduled = t.getTime(); current = s; save();
+      if (a === "gcal") {
+        const end = new Date(t.getTime() + (+$("dur").value) * 60000), st = d => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
+        window.open("https://calendar.google.com/calendar/render?action=TEMPLATE&text=" + encodeURIComponent(VERB[s.type] + ": " + s.title) + "&dates=" + st(t) + "/" + st(end) + "&details=" + encodeURIComponent((s.link || "") + (s.note ? "\n" + s.note : "")), "_blank");
+      } else toast("Scheduled for " + fmtWhen(s.scheduled));
+      refresh();
+    }
+    else if (a === "unsched") { it.scheduled = null; save(); refresh(); }
+    else if (b.dataset.tag || b.dataset.untag) {
+      const s = ensure(it); s.collections = s.collections || [];
+      if (b.dataset.tag) { if (!s.collections.includes(b.dataset.tag)) s.collections.push(b.dataset.tag); if (s.status === "none") s.status = "want"; }
+      else s.collections = s.collections.filter(c => c !== b.dataset.untag);
+      current = s; save(); refresh(); $("tagq")?.focus({ preventScroll: true });
+    }
+    else if (b.dataset.editlog) showLog(it, it.logs.find(l => l.id === b.dataset.editlog));
+    else if (b.dataset.dellog) {
+      const l = it.logs.find(x => x.id === b.dataset.dellog); if (l?.photo) delPhoto(l.photo);
+      it.logs = it.logs.filter(x => x.id !== b.dataset.dellog); if (!it.logs.length && it.status === "done") it.status = "want"; save(); refresh();
+    }
+    else if (a === "remove") {
+      if (b.dataset.confirm !== "1") { b.dataset.confirm = "1"; b.textContent = "Tap again to remove"; return; }
+      (it.logs || []).forEach(l => l.photo && delPhoto(l.photo));
+      items = items.filter(x => x.id !== it.id); save(); toast("Removed"); closeSheet();
+    }
+    // log form
+    else if (b.dataset.rate) { draft.rating = draft.rating === +b.dataset.rate ? 0 : +b.dataset.rate; $("rate").querySelectorAll("button").forEach(x => x.classList.toggle("on", +x.dataset.rate <= draft.rating)); }
+    else if (b.dataset.mood) { draft.mood = draft.mood === b.dataset.mood ? "" : b.dataset.mood; $("moods").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x.dataset.mood === draft.mood)); }
+    else if (a === "nophoto") { draft._photoRemoved = true; draft._photoBlob = null; $("lprev").hidden = true; b.remove(); }
+    else if (a === "savelog") {
+      const s = ensure(it); s.logs = s.logs || [];
+      const dv = $("ldate").value; const d = dv ? parseYmd(dv) : new Date();
+      const keepTime = new Date(draft.date); if (dv === ymd(keepTime)) d.setHours(keepTime.getHours(), keepTime.getMinutes());
+      const log = { id: draft.id, date: d.getTime(), rating: draft.rating || 0, review: $("lrev").value.trim(), mood: draft.mood || "", with: $("lwith").value.trim(), photo: draft.photo || "" };
+      try {
+        if (draft._photoBlob) { if (log.photo) delPhoto(log.photo); log.photo = "p-" + uid(); await putPhoto(log.photo, draft._photoBlob); }
+        else if (draft._photoRemoved && log.photo) { delPhoto(log.photo); log.photo = ""; }
+      } catch { toast("Photo couldn't be saved"); log.photo = ""; }
+      const i = s.logs.findIndex(l => l.id === log.id); i >= 0 ? s.logs[i] = log : s.logs.push(log);
+      s.status = "done"; if (s.scheduled && s.scheduled < Date.now() + 3600e3) s.scheduled = null;
+      current = s; save(); toast("Saved to your diary"); showDetail(s);
+    }
+  });
+  sin.addEventListener("change", async e => {
+    if (e.target.id === "lphoto" && e.target.files[0]) {
+      try { draft._photoBlob = await shrink(e.target.files[0]); draft._photoRemoved = false; const p = $("lprev"); p.src = URL.createObjectURL(draft._photoBlob); p.hidden = false; }
+      catch { toast("That photo couldn't be read"); }
+    }
+  });
+  sin.addEventListener("focusout", e => { if (e.target.id === "note") commitNote(); });
+  sin.addEventListener("keydown", e => {
+    if (e.target.id === "tagq" && (e.key === "Enter" || e.key === ",")) {
+      e.preventDefault(); const v = e.target.value.trim().replace(/^#/, ""); if (!v || !current) return;
+      const s = ensure(current); s.collections = s.collections || []; if (!s.collections.includes(v)) s.collections.push(v); if (s.status === "none") s.status = "want";
+      current = s; save(); refresh(); $("tagq")?.focus({ preventScroll: true });
+    }
+  });
+
+  // ---------- settings ----------
+  function showSettings() {
+    current = null;
+    openSheet(`${closeBtn}<div class="d-body" style="padding-top:56px">
+      <h2>Settings</h2>
+      <label class="lbl" for="rly">Relay address</label>
+      <input id="rly" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" value="${esc(localStorage.getItem(RELAY) || "")}" placeholder="https://shelf-relay….workers.dev">
+      <p class="mute small">Film and series search goes through your Cloudflare relay, which gets around Jio's block.</p>
+      <label class="lbl" for="tok">TMDB token (only if you have no relay)</label>
+      <textarea id="tok" rows="2" autocomplete="off" spellcheck="false">${esc(localStorage.getItem(TOK) || "")}</textarea>
+      <div class="d-sec"><h3>Backup</h3><p class="mute small">Your shelf lives only on this phone. Export a backup now and then to Files or iCloud Drive. Diary photos aren't included.</p>
+      <div class="row"><button class="btn" id="exp">Export backup</button><label class="btn" for="impf">Import backup</label><input type="file" id="impf" accept="application/json,.json" hidden></div><p class="mute small" id="smsg"></p></div>
+      <div class="row" style="margin-top:20px"><button class="btn acc" id="sdone" style="flex:1">Done</button></div>
+      <p class="mute small" style="text-align:center;margin-top:20px">${items.length} items on your shelf</p></div>`, "settings");
+  }
+  function saveSettings() {
+    if (sheetMode !== "settings") return;
+    let r = $("rly").value.trim(); if (r && !/^https:\/\//.test(r)) r = "https://" + r.replace(/^http:\/\//, "");
+    r ? localStorage.setItem(RELAY, r) : localStorage.removeItem(RELAY);
+    const t = $("tok").value.trim(); t ? localStorage.setItem(TOK, t) : localStorage.removeItem(TOK);
+  }
+  sheet.addEventListener("click", async e => {
+    if (sheetMode !== "settings") return;
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.id === "sdone" || b.dataset.act === "close") { saveSettings(); closeSheet(); }
+    else if (b.id === "exp") {
+      const blob = new Blob([JSON.stringify({ app: "shelf", v: 2, items }, null, 1)], { type: "application/json" });
+      const file = new File([blob], `shelf-backup-${ymd(new Date())}.json`, { type: "application/json" });
+      try {
+        if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: "Shelf backup" });
+        else { const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); }
+        $("smsg").textContent = "Backup ready.";
+      } catch { $("smsg").textContent = "Backup cancelled."; }
+    }
+  }, true);
+  sheet.addEventListener("change", async e => {
+    if (e.target.id !== "impf" || !e.target.files[0]) return;
     try {
-      const d = JSON.parse(await f.text()); const incoming = Array.isArray(d) ? d : d.items;
-      if (!Array.isArray(incoming)) throw 0;
-      const ids = new Set(items.map(i => i.id)); let added = 0;
-      incoming.forEach(i => { if (i && i.id && i.title && !ids.has(i.id)) { items.push(i); added++; } });
-      save(); draw(); $("smsg").textContent = `Imported ${added} item${added === 1 ? "" : "s"}.`;
+      const d = JSON.parse(await e.target.files[0].text()); const inc = migrate(Array.isArray(d) ? d : d.items);
+      const ids = new Set(items.map(i => i.id)); let n = 0;
+      inc.forEach(i => { if (i && i.id && i.title && !ids.has(i.id)) { items.push(i); n++; } });
+      save(); $("smsg").textContent = `Imported ${n} item${n === 1 ? "" : "s"}.`;
     } catch { $("smsg").textContent = "That file isn't a Shelf backup."; }
     e.target.value = "";
-  };
-
-  // ---------- events ----------
-  let t;
-  $("q").addEventListener("input", e => { clearTimeout(t); const v = e.target.value; t = setTimeout(() => runSearch(v), isUrl(v) ? 50 : 450); });
-  $("f").addEventListener("submit", e => { e.preventDefault(); clearTimeout(t); runSearch($("q").value); $("q").blur(); });
-  $("results").addEventListener("click", e => {
-    const b = e.target.closest("button"); if (!b) return;
-    if (b.id === "rclose") { $("results").hidden = true; $("q").value = ""; }
-    else if (b.dataset.r) { rtab = b.dataset.r; runSearch($("q").value); }
-    else if (b.dataset.add) addItem(found[+b.dataset.add]);
   });
-  $("views").addEventListener("click", e => { const b = e.target.closest("[data-v]"); if (b) { view = b.dataset.v; draw(); } });
-  $("filters").addEventListener("click", e => { const b = e.target.closest("[data-f]"); if (b) { filter = b.dataset.f; draw(); } });
-  $("grid").addEventListener("click", e => { const b = e.target.closest("[data-id]"); if (b) openSheet(b.dataset.id); });
+
+  // ---------- global clicks ----------
+  document.addEventListener("click", e => {
+    const o = e.target.closest("[data-open]");
+    if (o && !sheet.contains(o)) {
+      const id = o.dataset.open;
+      const it = items.find(i => i.id === id) || found.find(i => i.id === id);
+      if (it) showDetail(it); return;
+    }
+    const s = e.target.closest("[data-seen]"); if (s) { const it = items.find(i => i.id === s.dataset.seen); if (it) { current = it; seenToday(it); } return; }
+    const m = e.target.closest("[data-more]"); if (m) { lstatus = "want"; ltype = m.dataset.more; lcol = ""; go("library"); return; }
+    const a = e.target.closest("[data-act]"); if (!a || sheet.contains(a)) return;
+    if (a.dataset.act === "settings") showSettings();
+    if (a.dataset.act === "find") go("search");
+  });
+
+  let tt;
+  function toast(t) { const el = $("toast"); el.textContent = t; el.classList.add("on"); clearTimeout(tt); tt = setTimeout(() => el.classList.remove("on"), 2200); }
 
   // Shortcut / share support: open the app with ?add=<link or title>
   const p = new URLSearchParams(location.search).get("add");
-  if (p) { history.replaceState(null, "", location.pathname); $("q").value = p; runSearch(p); }
+  if (p) { history.replaceState(null, "", location.pathname); go("search"); $("q").value = p; runSearch(p); }
+  else render();
 
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-  draw();
 })();
