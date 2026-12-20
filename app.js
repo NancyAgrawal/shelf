@@ -29,11 +29,26 @@
     $("filters").innerHTML = f.map(([k, l]) => `<button aria-pressed="${filter === k}" data-f="${esc(k)}">${esc(l)}</button>`).join("");
   }
 
-  function cover(it, cls = "poster") {
+  // Posters load straight from TMDB's image server (fast even on Jio) at a size that fits;
+  // if that fails, the image retries once through the relay, then falls back to a title card.
+  function cover(it, cls = "poster", big = false) {
     let src = safeUrl(it.img);
-    if (src && relay() && src.startsWith("https://image.tmdb.org/t/p/")) src = relay() + "/img/" + src.slice(27);
-    return src ? `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" onerror="this.outerHTML='<div class=&quot;ph&quot;>'+this.dataset.t+'</div>'" data-t="${esc(esc(it.title))}">` : `<div class="ph">${esc(it.title)}</div>`;
+    if (!src) return `<div class="ph">${esc(it.title)}</div>`;
+    let alt = "";
+    if (src.startsWith("https://image.tmdb.org/t/p/")) {
+      src = src.replace(/\/t\/p\/w\d+\//, big ? "/t/p/w342/" : "/t/p/w185/");
+      if (relay()) alt = relay() + "/img/" + src.slice(27);
+    } else if (src.startsWith("https://covers.openlibrary.org/")) {
+      src = src.replace(/-[SML]\.jpg$/, big ? "-L.jpg" : "-M.jpg");
+    } else if (src.startsWith("https://i.ytimg.com/")) {
+      src = src.replace(/\/(hq|mq|sd|maxres)?default\.jpg$/, big ? "/hqdefault.jpg" : "/mqdefault.jpg");
+    }
+    return `<img class="${cls}" src="${esc(src)}" data-alt="${esc(alt)}" data-t="${esc(esc(it.title))}" alt="" loading="lazy" decoding="async" onerror="imgFail(this)">`;
   }
+  window.imgFail = el => {
+    if (el.dataset.alt) { const a = el.dataset.alt; el.dataset.alt = ""; el.src = a; return; }
+    el.outerHTML = '<div class="ph">' + el.dataset.t + "</div>";
+  };
 
   function drawGrid() {
     let v = items.filter(i => view === "all" || (view === "done") === !!i.done);
@@ -145,7 +160,7 @@
     const dlg = $("sheet");
     const verb = { movie: "Watch", series: "Watch", youtube: "Watch", book: "Read", article: "Read" }[it.type] || "Do";
     dlg.innerHTML = `
-      <div class="sh">${cover(it)}<div>
+      <div class="sh">${cover(it, "poster", true)}<div>
         <h2>${esc(it.title)}</h2>
         <p class="m">${esc([TYPES[it.type], it.by, it.year, it.pages && it.pages + " pages"].filter(Boolean).join(" · "))}</p>
         ${safeUrl(it.link) ? `<a href="${esc(it.link)}" target="_blank" rel="noopener">Open ↗</a>` : ""}
