@@ -164,3 +164,37 @@ h2{font:400 26px/1.1 var(--serif)}
 a{color:var(--acc2)}
 @media(min-width:700px){.rail .tile{width:140px}.hero-in .pst{width:140px}.hero h2{font-size:48px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* status control */
+.status{display:grid;grid-template-columns:repeat(3,1fr);background:var(--bg3);border-radius:14px;padding:4px;gap:4px}
+.status button{min-height:42px;border-radius:10px;font-size:14px;font-weight:600;color:var(--mute);transition:background .25s var(--ease),color .25s}
+.status button[aria-pressed=true]{background:var(--ink);color:#0b0b0d}
+.status button[data-status=done][aria-pressed=true]{background:var(--acc);color:#fff}
+
+/* lists */
+.rail.lists .lcard{width:150px;flex:none;scroll-snap-align:start}
+.lcard{text-align:left;display:block;transition:transform .2s var(--ease)}
+.lcard:active{transform:scale(.97)}
+.collage{display:grid;grid-template-columns:1fr 1fr;gap:2px;border-radius:10px;overflow:hidden;aspect-ratio:1;background:var(--bg2)}
+.collage .art{border-radius:0;aspect-ratio:auto;height:100%}
+.collage .art .fb{font-size:11px;padding:6px}
+.collage.newl{display:grid;place-items:center;grid-template-columns:1fr;border:1.5px dashed #ffffff30;background:none}
+.collage.newl span{font:400 48px/1 var(--serif);color:var(--mute)}
+.lcard .t{font-size:14px;font-weight:600;margin-top:8px;line-height:1.25}
+.lcard .s{font-size:12px;color:var(--mute)}
+.bar{height:6px;border-radius:9px;background:var(--bg3);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--acc);border-radius:9px;transition:width .5s var(--ease)}
+.lchk{display:flex;flex-direction:column;gap:2px}
+.lchk button{display:flex;align-items:center;gap:12px;min-height:46px;padding:0 4px;text-align:left;font-size:15px;border-radius:10px}
+.lchk .box{width:24px;height:24px;border-radius:7px;border:1.5px solid #ffffff40;display:grid;place-items:center;flex:none;transition:background .2s,border-color .2s}
+.lchk .box svg{width:16px;height:16px;fill:none;stroke:#fff;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.lchk button[aria-pressed=true] .box{background:var(--acc);border-color:var(--acc)}
+.addbar{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--acc);color:#fff;border-radius:12px;padding:6px 6px 6px 14px;font-size:14px;margin-bottom:6px}
+.addbar button{background:#fff;color:#0b0b0d;font-weight:600;min-height:34px;padding:0 14px;border-radius:999px}
+.empty{padding:16vh 28px 40px}
+.empty h2{font-size:28px}
+.empty p{max-width:30ch;margin:8px auto 18px;line-height:1.45}
+.ph-head h1{margin:6px 0 12px;min-height:40px}
+.tile,.lcard{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start}
+input:focus-visible,textarea:focus-visible,select:focus-visible{outline:0}
+.collage.one{grid-template-columns:1fr}
