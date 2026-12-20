@@ -416,8 +416,7 @@ html{touch-action:manipulation}
 .lgrid3 .tile .s{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .fpills{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
 /* bars stay on the real screen bottom even when iOS reports a short viewport */
-.tabs{bottom:calc(-1 * var(--vgap,0px))}
-.sheet{bottom:calc(-1 * var(--vgap,0px))}
+#vfix{position:fixed;left:0;top:0;width:1px;height:100%;pointer-events:none;visibility:hidden}
 .lrow{display:flex;gap:6px;align-items:center}
 .lrow .lchips{flex:1;min-width:0;margin:0 0 0 calc(-1*var(--gutter));padding:0 0 2px var(--gutter)}
 .lchips .pill{padding:0 12px}

@@ -256,21 +256,18 @@
   addEventListener("orientationchange", () => { maxH = 0; setTimeout(() => { maxH = innerHeight; }, 400); });
   const isTyping = () => !!document.activeElement?.matches?.("input,textarea,select");
   function unstickViewport() {
-    if (isTyping() || innerHeight >= maxH - 4) return;
+    if (isTyping() || innerHeight >= expectedH() - 4) return;
     const y = scrollY, si = $("sheetIn"), sy = si.scrollTop, root = document.documentElement;
-    root.style.display = "none"; void root.offsetHeight; root.style.display = "";
+    let v = $("vfix"); if (!v) { v = document.createElement("div"); v.id = "vfix"; v.setAttribute("aria-hidden", "true"); document.body.appendChild(v); }
+    v.style.display = "none"; root.style.display = "none"; void root.offsetHeight;
+    root.style.display = ""; v.style.display = "block"; void v.offsetHeight;
     scrollTo(0, y); si.scrollTop = sy;
   }
   // If iOS still reports a short viewport in the Home Screen app, push the bars down by the missing height.
   const standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
-  function fixGap() {
-    let gap = 0;
-    if (standalone && !isTyping()) {
-      const full = innerHeight > innerWidth ? Math.max(screen.height, screen.width) : Math.min(screen.height, screen.width);
-      gap = full - innerHeight; if (gap < 2 || gap > 220) gap = 0;
-    }
-    document.documentElement.style.setProperty("--vgap", gap + "px");
-  }
+  // In the Home Screen app the page should fill the whole screen; anything less means iOS is stuck short.
+  function expectedH() { return standalone ? (innerHeight > innerWidth ? Math.max(screen.height, screen.width) : Math.min(screen.height, screen.width)) : maxH; }
+  function fixGap() {}
   addEventListener("resize", () => setTimeout(fixGap, 50));
   window.visualViewport?.addEventListener("resize", () => setTimeout(fixGap, 50));
   fixGap();
@@ -968,7 +965,8 @@
       <div class="d-sec"><h3>Backup</h3><p class="mute small">Your shelf lives only on this phone. Export a backup now and then to Files or iCloud Drive. Diary photos aren't included.</p>
       <div class="row"><button class="btn" id="exp">Export backup</button><label class="btn" for="impf">Import backup</label><input type="file" id="impf" accept="application/json,.json" hidden></div><p class="mute small" id="smsg"></p></div>
       <div class="row" style="margin-top:20px"><button class="btn acc" id="sdone" style="flex:1">Done</button></div>
-      <p class="mute small" style="text-align:center;margin-top:20px">${items.length} items on your shelf</p></div>`, "settings");
+      <p class="mute small" style="text-align:center;margin-top:20px">${items.length} items on your shelf</p>
+      <p class="mute small" style="text-align:center;margin-top:4px;opacity:.7">Screen check: ${innerWidth}×${innerHeight} of ${screen.width}×${screen.height} · view ${Math.round(visualViewport?.height || 0)} · ${standalone ? "home screen app" : "browser"} · bar ${Math.round($("tabs").getBoundingClientRect().bottom)} pad ${getComputedStyle($("tabs")).paddingBottom}</p></div>`, "settings");
   }
   function saveSettings() {
     if (sheetMode !== "settings") return;
