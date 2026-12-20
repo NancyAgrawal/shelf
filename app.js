@@ -309,13 +309,13 @@
       ${rail("In progress", doing, { tag: true, prog: true, more: "doing" })}
       ${rail("Scheduled", sched.slice(hero && sched[0] === hero ? 1 : 0), { sched: true, tag: true })}
       ${rail("Excited for", want.filter(i => i.excited).sort((a, b) => b.added - a.added), { tag: true, more: "excited" })}
+      ${listsRail()}
+      ${topicsRail()}
       ${rail("Films", byType("movie"), { more: "movie" })}
       ${rail("Series", byType("series"), { more: "series" })}
       ${rail("Books", byType("book"), { more: "book" })}
       ${rail("YouTube", byType("youtube"), { more: "youtube", wide: true })}
       ${rail("Articles", byType("article"), { more: "article", wide: true })}
-      ${listsRail()}
-      ${topicsRail()}
       ${rail("Recently finished", done.slice(0, 12), { tag: true })}
       ${!want.length && !doing.length ? `<div class="empty"><p>Everything's finished. Find something new.</p><button class="btn pri" data-act="find">Find something</button></div>` : ""}`;
     if (bd) bgImg($("hbd"), bd, blur);
@@ -515,7 +515,7 @@
   $("sres").addEventListener("touchstart", () => { if (document.activeElement === $("q")) $("q").blur(); }, { passive: true });
 
   // ---------- library ----------
-  let lstatus = "want", ltype = "all", lflag = "", lq = "", ltab = "titles", showLearned = false, someAll = false, lsOpen = false;
+  let lstatus = "want", ltype = "all", lflag = "", lq = "", ltab = "titles", showLearned = false, someAll = false, lsOpen = false, lfOpen = false;
   const LT = [["all", "All"], ["movie", "Films"], ["series", "Series"], ["book", "Books"], ["youtube", "YouTube"], ["article", "Articles"]];
   function libTabs() { return `<div class="seg3 ltabs" role="tablist">${[["titles", IC.film, "Titles"], ["lists", IC.grid, "Lists"], ["topics", IC.bulb, "Topics"]].map(([k, i, l]) => `<button role="tab" data-ltab="${k}" aria-selected="${ltab === k}" aria-pressed="${ltab === k}">${i}${l}</button>`).join("")}</div>`; }
   const libHead = ph => `<div class="ph-head"><div class="lh"><h1>Library</h1><button class="iconbtn sbtn" data-act="lsopen" aria-label="Search" aria-expanded="${lsOpen || !!lq}">${IC.search}</button></div>${libTabs()}${lsOpen || lq ? lsearch(ph) : ""}`;
@@ -535,10 +535,11 @@
     const nf = (ltype !== "all") + !!lflag;
     $("p-library").innerHTML = `
       ${libHead("Search titles")}
-        <div class="lrow"><div class="lchips">${[["want", "Want to"], ["doing", "In progress"], ["done", "Finished"], ["all", "All"]].map(([k, l]) => `<button class="pill" aria-pressed="${lstatus === k}" data-ls="${k}">${l}${lstatus === k ? `<span class="n">${cnt(k)}</span>` : ""}</button>`).join("")}</div><button class="pill fbtn" data-act="lfilter" aria-pressed="${nf > 0}" aria-label="Filter">${IC.sliders}${nf ? `<span class="n">${nf}</span>` : ""}</button></div></div>
+        <div class="lrow"><div class="lchips">${[["want", "Want to"], ["doing", "In progress"], ["done", "Finished"], ["all", "All"]].map(([k, l]) => `<button class="pill" aria-pressed="${lstatus === k}" data-ls="${k}">${l}${lstatus === k ? `<span class="n">${cnt(k)}</span>` : ""}</button>`).join("")}</div><button class="pill fbtn" data-act="lfilter" aria-pressed="${lfOpen || nf > 0}" aria-expanded="${lfOpen}" aria-label="Filters">${IC.sliders}${nf ? `<span class="n">${nf}</span>` : ""}</button></div></div>
+        ${lfOpen ? `<div class="lfrow">${LT.slice(1).map(([k, l]) => `<button class="pill" aria-pressed="${ltype === k}" data-flt="${k}">${l}</button>`).join("")}<span class="sep"></span>${[["excited", IC.spark + " Excited"], ["fav", IC.heart + " Favourites"]].map(([k, l]) => `<button class="pill flagp" aria-pressed="${lflag === k}" data-flf="${k}">${l}</button>`).join("")}${nf ? `<button class="lnk" data-act="lclear">Clear</button>` : ""}</div>` : ""}
       </div>
-      <div class="shelf lshelf">${nf ? `<p class="fsum">${esc([ltype !== "all" ? (LT.find(x => x[0] === ltype) || LT[0])[1] : "", lflag === "fav" ? "Favourites" : lflag === "excited" ? "Excited" : ""].filter(Boolean).join(" · "))} <button data-act="lclear">Clear</button></p>` : ""}
-      ${v.length ? `<div class="grid lgrid3">${v.map(i => tile(i, { prog: lstatus === "doing" })).join("")}</div>` : (lq.trim() ? emptyState("No matches", lstatus === "all" ? "Nothing on your shelf matches that." : "Try the All tab, or search in Find.") : lflag ? emptyState(lflag === "fav" ? "No favourites here" : "Nothing marked excited", lflag === "fav" ? "Tap Favourite on a title you loved." : "Tap Excited on a title you can't wait for.") : emptyState(emptyMsg[0], ltype === "all" ? emptyMsg[1] : `No ${kind} here yet.`))}</div>`;
+      <div class="shelf lshelf">${nf && !lfOpen ? `<p class="fsum">${esc([ltype !== "all" ? (LT.find(x => x[0] === ltype) || LT[0])[1] : "", lflag === "fav" ? "Favourites" : lflag === "excited" ? "Excited" : ""].filter(Boolean).join(" · "))} <button data-act="lclear">Clear</button></p>` : ""}
+      ${v.length ? `<div class="grid lgrid3">${v.map(i => tile(i, { tag: ltype === "all", prog: lstatus === "doing" })).join("")}</div>` : (lq.trim() ? emptyState("No matches", lstatus === "all" ? "Nothing on your shelf matches that." : "Try the All tab, or search in Find.") : lflag ? emptyState(lflag === "fav" ? "No favourites here" : "Nothing marked excited", lflag === "fav" ? "Tap Favourite on a title you loved." : "Tap Excited on a title you can't wait for.") : emptyState(emptyMsg[0], ltype === "all" ? emptyMsg[1] : `No ${kind} here yet.`))}</div>`;
   }
   function showLibFilter() {
     current = null;
@@ -577,7 +578,9 @@
     const ab = e.target.closest("[data-act]");
     if (ab && ab.dataset.act === "someall") { someAll = true; renderLibrary(); return; }
     if (ab && ab.dataset.act === "lsopen") { lsOpen = !(lsOpen || lq); if (!lsOpen) lq = ""; renderLibrary(); if (lsOpen) $("lq")?.focus(); return; }
-    if (ab && ab.dataset.act === "lfilter") { showLibFilter(); return; }
+    if (ab && ab.dataset.act === "lfilter") { lfOpen = !lfOpen; renderLibrary(); return; }
+    const fl = e.target.closest("[data-flt],[data-flf]");
+    if (fl) { if (fl.dataset.flt) ltype = ltype === fl.dataset.flt ? "all" : fl.dataset.flt; else lflag = lflag === fl.dataset.flf ? "" : fl.dataset.flf; const x = $("p-library").querySelector(".lfrow")?.scrollLeft || 0; renderLibrary(); const r2 = $("p-library").querySelector(".lfrow"); if (r2) r2.scrollLeft = x; return; }
     if (ab && ab.dataset.act === "lclear") { ltype = "all"; lflag = ""; renderLibrary(); return; }
     if (ab && ab.dataset.act === "learned") { showLearned = !showLearned; renderLibrary(); return; }
     const b = e.target.closest("[data-ls],[data-lt],[data-lf]"); if (!b) return;
@@ -698,7 +701,6 @@
           <button data-flag="fav" aria-pressed="${!!(onShelf && it.fav)}">${IC.heart} Favourite</button>
         </div>
         ${onShelf && it.status === "doing" ? `<div class="row" style="margin-top:10px"><input id="prog" value="${esc(it.progress || "")}" placeholder="Where you're up to, ${esc(PROG[it.type])}" style="flex:1" enterkeyhint="done"></div>` : ""}
-        <div class="row" style="margin-top:10px"><button class="btn pri" data-act="seen">${IC.check} ${SEEN[it.type]} today</button><button class="btn" data-act="log">Log another date</button></div>
         ${m.tagline ? `<p style="margin-top:18px;font:italic 400 20px/1.25 var(--serif);color:var(--ink)">${esc(m.tagline)}</p>` : ""}
         ${it.overview ? `<p style="margin-top:14px">${esc(it.overview)}</p>` : `<p id="ovload" class="mute small" style="margin-top:14px">${it.enriched || !it.src ? "" : "Loading details…"}</p>`}
         ${(m.genres || []).length ? `<div class="chips">${m.genres.map(g => `<span class="chip">${esc(g)}</span>`).join("")}</div>` : ""}
@@ -722,12 +724,12 @@
           <div id="topsugg" class="chips"></div>
         </div>
 
-        <div class="d-sec"><h3>Diary</h3>
+        <div class="d-sec"><div class="th"><h3>Diary</h3><button class="lnk" data-act="log">${IC.plus} Log a date</button></div>
           ${logs.length ? `<div id="logs">${logs.map(l => `<div class="log"><div class="dt"><b>${new Date(l.date).getDate()}</b>${new Date(l.date).toLocaleDateString(undefined, new Date(l.date).getFullYear() === new Date().getFullYear() ? { month: "short" } : { month: "short", year: "numeric" })}</div>
             <div style="flex:1">${l.rating ? `<div class="stars">${"★".repeat(l.rating)}<span style="color:#3a3a42">${"★".repeat(5 - l.rating)}</span></div>` : ""}
               ${l.review ? `<div>${esc(l.review)}</div>` : ""}<div class="small mute">${esc([l.mood, l.with && "with " + l.with].filter(Boolean).join(" · "))}</div>
               <div class="row" style="margin-top:2px"><button class="x" data-editlog="${esc(l.id)}">Edit</button><button class="x" data-dellog="${esc(l.id)}">Delete</button></div></div>
-            ${l.photo ? `<img data-photo="${esc(l.photo)}" alt="">` : ""}</div>`).join("")}</div>` : `<p class="mute small">When you finish it, tap "${SEEN[it.type]} today" or log a date. Rating, review, mood, who with and a photo are all optional.</p>`}
+            ${l.photo ? `<img data-photo="${esc(l.photo)}" alt="">` : ""}</div>`).join("")}</div>` : `<p class="mute small">When you finish it, tap ${SEEN[it.type]} above and it\'s logged for today. Use Log a date for another day or a re-${VERB[it.type].toLowerCase()}. Rating, review, mood, who with and a photo are all optional.</p>`}
         </div>
 
         <div class="d-sec"><h3>Notes</h3><textarea id="note" rows="2" placeholder="Who recommended it, why you saved it">${esc(it.note || "")}</textarea></div>
