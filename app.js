@@ -228,13 +228,24 @@
     tab = t;
     for (const b of $("tabs").children) b.dataset.tab === t ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
     for (const p of document.querySelectorAll(".page")) p.hidden = p.id !== "p-" + t;
-    render(); drawTarget(); window.scrollTo(0, 0);
+    render(); drawTarget(); window.scrollTo(0, 0); unstickSoon();
   }
-  // iOS can leave fixed bars shifted up after the keyboard closes; nudge the viewport back
-  document.addEventListener("focusout", e => {
-    if (!e.target.matches || !e.target.matches("input,textarea")) return;
-    setTimeout(() => { if (!document.activeElement || !document.activeElement.matches("input,textarea")) window.scrollTo(window.scrollX, window.scrollY); }, 60);
-  });
+  // iOS home-screen apps keep the viewport shrunk after the keyboard closes, so the
+  // bottom bar floats with a black band under it. Detect that and force a re-measure.
+  let maxH = innerHeight;
+  addEventListener("resize", () => { if (!isTyping()) maxH = Math.max(maxH, innerHeight); });
+  addEventListener("orientationchange", () => { maxH = 0; setTimeout(() => { maxH = innerHeight; }, 400); });
+  const isTyping = () => !!document.activeElement?.matches?.("input,textarea,select");
+  function unstickViewport() {
+    if (isTyping() || innerHeight >= maxH - 4) return;
+    const y = scrollY, si = $("sheetIn"), sy = si.scrollTop, root = document.documentElement;
+    root.style.display = "none"; void root.offsetHeight; root.style.display = "";
+    scrollTo(0, y); si.scrollTop = sy;
+  }
+  const unstickSoon = () => { setTimeout(unstickViewport, 150); setTimeout(unstickViewport, 600); };
+  document.addEventListener("focusout", e => { if (e.target.matches?.("input,textarea,select")) unstickSoon(); });
+  window.visualViewport?.addEventListener("resize", () => { if (!isTyping()) unstickSoon(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) unstickSoon(); });
   $("tabs").addEventListener("click", e => { const b = e.target.closest("[data-tab]"); if (b) b.dataset.tab === tab ? window.scrollTo({ top: 0, behavior: "smooth" }) : go(b.dataset.tab); });
   function render() { ({ home: renderHome, search: () => {}, library: renderLibrary, stats: renderStats })[tab](); }
 
