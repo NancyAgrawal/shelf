@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Shelf</title>
+<meta name="theme-color" content="#ff5a36">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Shelf">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<header>
+  <div class="top"><h1>Shelf</h1><button class="icon" id="gear" aria-label="Settings">⚙</button></div>
+  <form id="f"><input id="q" type="search" autocomplete="off" placeholder="Search films, series, books, or paste a link" aria-label="Search or paste a link"></form>
+  <nav class="seg" id="views"></nav>
+</header>
+<main>
+  <section id="results" hidden></section>
+  <div class="chips" id="filters"></div>
+  <div class="grid" id="grid"></div>
+</main>
+
+<dialog id="sheet"></dialog>
+<dialog id="settings">
+  <form method="dialog" id="sf">
+    <h2>Settings</h2>
+    <label for="tok">TMDB API Read Access Token</label>
+    <textarea id="tok" rows="3" autocomplete="off" spellcheck="false" placeholder="Paste it here once. It stays on this phone."></textarea>
+    <p class="m">Needed for film and series posters. Books, YouTube and articles work without it.</p>
+    <h3>Backup</h3>
+    <div class="row"><button type="button" id="exp">Export backup</button><button type="button" id="imp">Import backup</button></div>
+    <input type="file" id="impf" accept="application/json,.json" hidden>
+    <p class="m" id="smsg"></p>
+    <div class="row end"><button value="close" class="primary">Done</button></div>
+  </form>
+</dialog>
+<script src="app.js"></script>
+</body></html>
