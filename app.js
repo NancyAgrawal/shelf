@@ -320,17 +320,21 @@
   }
 
   // ---------- search ----------
-  let skind = "all", lastQ = "", found = [], stimer;
+  let skind = "all", lastQ = "", found = [], stimer, shownKey = "";
   const SK = [["all", "All"], ["movie", "Films"], ["series", "Series"], ["book", "Books"]];
   function drawSPills() { $("spills").innerHTML = SK.map(([k, l]) => `<button class="pill" aria-pressed="${skind === k}" data-sk="${k}">${l}</button>`).join(""); }
   drawSPills();
   function drawTarget() { const el = $("target"); if (!el) return; el.innerHTML = `<button class="target ${target ? "set" : ""}" data-act="target"><span class="mute">+ adds to</span> <b>${esc(targetName())}</b> <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>`; }
   function skeleton(n = 9) { return `<div class="grid">${Array.from({ length: n }, () => `<div><div class="art skel"></div><div class="skel" style="height:12px;border-radius:6px;margin-top:8px;width:80%"></div></div>`).join("")}</div>`; }
   async function runSearch(q) {
-    q = q.trim(); lastQ = q;
+    q = q.trim();
+    const key = skind + "|" + q;
+    if (q && key === shownKey) return; // same results already on screen: leave them tappable
+    lastQ = q;
     const box = $("sres");
-    if (!q) { box.innerHTML = searchHint(); return; }
-    box.innerHTML = skeleton(isUrl(q) ? 1 : 9);
+    if (!q) { shownKey = ""; box.innerHTML = searchHint(); return; }
+    // Keep current results visible (dimmed) while new ones load, instead of blanking the screen.
+    if (box.querySelector(".tile")) box.classList.add("loading"); else box.innerHTML = skeleton(isUrl(q) ? 1 : 9);
     let rows = [], note = "";
     if (isUrl(q)) rows = [await fromLink(q).catch(() => ({ type: "article", title: q, link: q }))];
     else {
@@ -342,8 +346,8 @@
       else rows = res.flat();
     }
     if (q !== lastQ) return;
+    shownKey = key; box.classList.remove("loading");
     found = rows.map(r => { const have = find(r); return have || { ...r, id: "tmp-" + uid() }; });
-    if (found.length) remember(q);
     const mine = isUrl(q) ? [] : searchShelf(q).slice(0, 12);
     const mineIds = new Set(mine.map(i => i.id)); found = found.filter(f => !mineIds.has(f.id)); found.push(...mine.filter(m => !found.includes(m)));
     const mineHtml = mine.length ? `<div class="shelf" style="margin-top:4px"><div class="shelf-h"><h3>On your shelf</h3><span class="mute small">${mine.length}</span></div><div class="rail">${mine.map(i => tile(i, { tag: true, quick: true })).join("")}</div></div>` : "";
@@ -351,20 +355,18 @@
     const everyH = mine.length && remote.length ? `<div class="shelf-h" style="margin-top:18px"><h3>Everywhere</h3></div>` : "";
     box.innerHTML = (note ? `<p class="wrap mute small">${esc(note)}</p>` : "") + mineHtml + everyH + (remote.length ? `<div class="grid">${remote.map(r => tile(r, { tag: true, quick: true, sub: esc([r.year, r.by].filter(Boolean).join(" · ")) + (find(r) ? ` · <span style="color:var(--acc2)">On shelf</span>` : "") })).join("")}</div>` : mine.length ? "" : emptyState("Nothing found", "Try another spelling, or another pill."));
   }
-  const RKEY = "shelf.recent";
-  const recent = () => { try { return JSON.parse(localStorage.getItem(RKEY)) || []; } catch { return []; } };
-  function remember(q) { if (!q || isUrl(q)) return; const r = [q, ...recent().filter(x => x.toLowerCase() !== q.toLowerCase())].slice(0, 8); try { localStorage.setItem(RKEY, JSON.stringify(r)); } catch {} }
-  const searchHint = () => { const r = recent();
-    return r.length ? `<div class="wrap" style="padding-top:8px"><div class="shelf-h" style="padding:0;margin-bottom:10px"><h3>Recent</h3><button data-act="clearrecent">Clear</button></div><div class="recent">${r.map(x => `<button data-recent="${esc(x)}">${esc(x)}</button>`).join("")}</div></div>`
-      : `<div class="hint"><h2>Find anything</h2><p>Films, series and books, or paste a YouTube or article link. Tap + to add, or tap a title to see its details.</p></div>`; };
+  try { localStorage.removeItem("shelf.recent"); } catch {}
+  const searchHint = () => `<div class="hint"><h2>Find anything</h2><p>Films, series and books, or paste a YouTube or article link. Tap + to add, or tap a title to see its details.</p></div>`;
   $("sres").innerHTML = searchHint();
   const syncQx = () => { $("qx").hidden = !$("q").value; };
   $("qx").addEventListener("pointerdown", e => e.preventDefault()); // keep the keyboard open
-  $("qx").addEventListener("click", () => { clearTimeout(stimer); $("q").value = ""; syncQx(); lastQ = ""; found = []; $("sres").innerHTML = searchHint(); $("q").focus(); });
+  $("qx").addEventListener("click", () => { clearTimeout(stimer); $("q").value = ""; syncQx(); lastQ = ""; shownKey = ""; found = []; $("sres").classList.remove("loading"); $("sres").innerHTML = searchHint(); $("q").focus(); });
   $("q").addEventListener("input", syncQx);
   $("q").addEventListener("input", e => { clearTimeout(stimer); const v = e.target.value; stimer = setTimeout(() => runSearch(v), isUrl(v) ? 50 : 380); });
   $("sform").addEventListener("submit", e => { e.preventDefault(); clearTimeout(stimer); runSearch($("q").value); $("q").blur(); });
   $("spills").addEventListener("click", e => { const b = e.target.closest("[data-sk]"); if (!b) return; skind = b.dataset.sk; drawSPills(); runSearch($("q").value); });
+  // Close the keyboard as soon as you touch the results, so the first tap lands on what you see.
+  $("sres").addEventListener("touchstart", () => { if (document.activeElement === $("q")) $("q").blur(); }, { passive: true });
 
   // ---------- library ----------
   let lstatus = "want", ltype = "all", lflag = "", lq = "";
@@ -458,7 +460,7 @@
     current = null; sheetMode = ""; returnTo = ""; openList = ""; render(); drawTarget();
     if (tab === "search" && found.length && $("q").value.trim()) $("sres").querySelectorAll("[data-quick]").forEach(b => { const it = items.find(i => i.id === b.dataset.quick) || found.find(i => i.id === b.dataset.quick); if (it) { const on = inTarget(it); b.classList.toggle("on", on); b.innerHTML = on ? IC.check : IC.plus; } });
   }
-  scrim.onclick = closeSheet;
+  scrim.onclick = () => { if (Date.now() - tapAt > 450) closeSheet(); }; // ignore the click that follows a tap-to-open
   addEventListener("keydown", e => { if (e.key === "Escape" && sheet.classList.contains("on")) closeSheet(); });
   // swipe down to close when scrolled to the top
   let sy = null, dy = 0;
@@ -577,7 +579,8 @@
   }
 
   sin.addEventListener("click", async e => {
-    const b = e.target.closest("button"); if (!b) return;
+    if (Date.now() - tapAt < 450) return; // this click belongs to the tap that just opened the page
+    const b = e.target.closest("button,[data-open]"); if (!b) return;
     const it = current; const a = b.dataset.act;
     if (a === "close") {
       if (sheetMode === "log" && it) { showDetail(it); return; }
@@ -734,10 +737,26 @@
   });
 
   // ---------- global clicks ----------
+  let tapStart = null, tapAt = 0;
+  document.addEventListener("pointerdown", e => {
+    const el = e.target.closest("[data-open]");
+    tapStart = el && e.pointerType !== "mouse" && !e.target.closest("[data-quick],.status,.flags") ? { el, x: e.clientX, y: e.clientY, t: Date.now() } : null;
+  }, true);
+  document.addEventListener("pointerup", e => {
+    const st = tapStart; tapStart = null;
+    if (!st || Math.hypot(e.clientX - st.x, e.clientY - st.y) > 10 || Date.now() - st.t > 600) return;
+    if (st.el.tagName === "BUTTON" && !st.el.classList.contains("pst")) return; // real buttons keep their own click
+    const id = st.el.dataset.open, it = items.find(i => i.id === id) || found.find(i => i.id === id);
+    if (!it) return;
+    tapAt = Date.now();
+    if (sheet.contains(st.el)) returnTo = openList;
+    showDetail(it);
+  }, true);
+  document.addEventListener("pointercancel", () => { tapStart = null; }, true);
   document.addEventListener("click", e => {
+    if (Date.now() - tapAt < 450) return; // already opened on tap
     const qb = e.target.closest("[data-quick]");
     if (qb && !sheet.contains(qb)) { const id = qb.dataset.quick; const it = items.find(i => i.id === id) || found.find(i => i.id === id); if (it) quickAdd(it); return; }
-    const rc = e.target.closest("[data-recent]"); if (rc) { $("q").value = rc.dataset.recent; syncQx(); runSearch(rc.dataset.recent); return; }
     const o = e.target.closest("[data-open]");
     if (o && !sheet.contains(o)) {
       const id = o.dataset.open;
@@ -750,7 +769,6 @@
     const a = e.target.closest("[data-act]"); if (!a || sheet.contains(a)) return;
     if (a.dataset.act === "newlist") { openList = ""; listForm(""); return; }
     if (a.dataset.act === "target") { showTargetPicker(); return; }
-    if (a.dataset.act === "clearrecent") { localStorage.removeItem(RKEY); $("sres").innerHTML = searchHint(); return; }
     if (a.dataset.act === "settings") showSettings();
     if (a.dataset.act === "find") go("search");
   });

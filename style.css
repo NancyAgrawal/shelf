@@ -256,3 +256,13 @@ input[type=search]::-webkit-search-cancel-button,input[type=search]::-webkit-sea
 .clr circle{stroke:none}
 .sbox .clr{position:absolute;right:2px;top:50%;transform:translateY(-50%)}
 .lsearch{padding-right:0}
+
+/* Find spacing + tap reliability */
+html{touch-action:manipulation}
+.sbox{margin-bottom:12px}
+.frow{gap:8px}
+.frow .pills{padding-bottom:0}
+#sres{transition:opacity .2s}
+#sres.loading{opacity:.45}
+.tile,.lcard{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.tile:active{transform:none;opacity:.75}
